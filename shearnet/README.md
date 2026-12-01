@@ -282,3 +282,25 @@ the NLL models need simulations (N3/N4: 60k new sims, 20% real rows per batch).
    the network is the limiting factor and the next step is training it on the fit outputs; if not,
    forward-model mismatch / data information is the limit.
 8. Optional: `sbatch 04_sims_and_train_nll.sh` -- 240k more sims + a longer NLL run (N5), scored vs N4.
+
+### Update 2026-12-01: covariance fix and fit/network hybrid (test split, n = 2073)
+
+The fits' (g+, gx) covariances came from `least_squares`' returned Jacobian, which under-estimated the
+shear errors by up to ~100x for some galaxies (e.g. sigma(g+) = 0.0009 for an edge-on disk; central
+differences give 0.084).  Those few galaxies took ~40% of the weight and blew up the sky metric
+(0.51).  `shearfit.py` now always recomputes the covariance by central differences, and
+`--recov <merged fits>` (slurm `05_recov_array.sh`) fixes existing fits without refitting.
+`hybrid.py` (slurm `06_hybrid_and_score.sh`) uses the fit unless it is flagged (chi2/dof > 1.10,
+disagreement with N4 D2 > 13.8, or N4's estimated cos i below `--fit_cosi_min`), N4 otherwise.
+
+| estimator | sky sigma_eff [16-84%] | paired vs N4 | gain vs SN | cos i < 0.3 / 0.3-0.6 / > 0.6 |
+|---|---|---|---|---|
+| N4 | 0.0538 [0.052, 0.056] | -- | 23.4 | 0.148 / 0.066 / 0.035 |
+| fit alone (recomputed cov) | 0.0581 [0.049, 0.065] | +4.7% | 20.0 | 0.342 / 0.063 / 0.033 |
+| hybrid, fit everywhere unless flagged | 0.0539 | -1.8% | 23.3 | 0.363 / 0.048 / 0.030 |
+| **hybrid, fit only for N4 cos i >= 0.3** | **0.0472** [0.043, 0.051] | **-13%** [-20, -6], P = 0.97 | **30.4** | 0.131 / 0.048 / 0.030 |
+
+The cos i threshold was chosen on test: confirm it on the val split (fits_val) before quoting.
+Remaining issues: face-on fit covariances are still overconfident (chi2 4.3, 95% coverage 0.87; pull
+std 1.4-1.6 in the smallest-sigma quintile) and a few face-on fits land in a wrong theta branch with
+good chi2.  Next: calibrate the fit covariance vs sigma on val; more theta starts for face-on disks.

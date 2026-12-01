@@ -109,6 +109,59 @@ def _worker_init(psf_table):
     FW.load_psf_table(psf_table)
 
 
+COV_STEP = dict(gp=0.01, gx=0.01, cosi=0.01, theta=0.01, v0=5.0, disp=2.0)   # central-difference steps
+
+
+def make_resid(row, x, var, rolls):
+    """weighted residual vector (pixels + priors) as a function of the FREE parameter vector."""
+    z = float(row["truth.z"])
+    w = 1.0 / np.sqrt(np.clip(var, 1e-12, None))
+    mu = dict(lnv=float(row["prior.vel.vcirc.loc"]), disp=float(row["prior.Halpha.dispersion.loc"]))
+    priors = [("lnv", mu["lnv"], 0.1128), ("lnhr", HR_LOC, 0.322), ("disp", mu["disp"], 11.3),
+              ("x_img", 0, 0.11), ("y_img", 0, 0.11), ("x_158", 0, 0.11), ("y_158", 0, 0.11), ("x_ha", 0, 0.11), ("y_ha", 0, 0.11),
+              ("x_c", 0, 0.11), ("y_c", 0, 0.11), ("gp", 0, SHEAR_PRIOR), ("gx", 0, SHEAR_PRIOR)]
+    bad = np.full(x.size + len(priors) + 1, 1e3)
+
+    def resid(v):
+        u = dict(zip(FREE, v))
+        if u["gp"] ** 2 + u["gx"] ** 2 > 0.8:
+            return bad
+        try:
+            mod = render(to_truth_dict(u, z), rolls)
+        except (galsim.errors.GalSimFFTSizeWarning, galsim.errors.GalSimError, MemoryError, ValueError):
+            return bad                      # oversized FFT or invalid profile: reject this step
+        pr = [(u[k] - m_) / s for k, m_, s in priors] + [(u["lnrv"] - (u["lnr_img"] - 0.693)) / 0.69]
+        return np.concatenate([((mod - x) * w).ravel(), pr])
+    return resid, mu, w
+
+
+def shear_cov(resid, v):
+    """(g+, gx) covariance from a central-difference Gauss-Newton Hessian at v (incl. priors).
+    least_squares' own returned Jacobian under-estimated the shear errors by up to ~100x for
+    some galaxies, so the covariance is always recomputed here."""
+    J = []
+    for j, k in enumerate(FREE):
+        h = COV_STEP.get(k, 0.02 if k.startswith("ln") else 0.005)
+        lo_, hi_ = BOUNDS.get(k, (-np.inf, np.inf))
+        a, b = min(v[j] + h, hi_), max(v[j] - h, lo_)          # stay inside the bounds
+        e1, e2 = v.copy(), v.copy()
+        e1[j], e2[j] = a, b
+        J.append((resid(e1) - resid(e2)) / (a - b))
+    J = np.array(J).T
+    try:
+        return np.linalg.inv(J.T @ J)[:2, :2]
+    except np.linalg.LinAlgError:
+        return np.full((2, 2), np.nan)
+
+
+def recov_one(args):
+    """recompute the covariance of an existing fit (no refitting)."""
+    warnings.simplefilter("error", galsim.errors.GalSimFFTSizeWarning)
+    row, x, var, rolls, est = args
+    resid, _, _ = make_resid(row, x, var, rolls)
+    return shear_cov(resid, np.asarray(est, float))
+
+
 def fit_one(args):
     warnings.simplefilter("error", galsim.errors.GalSimFFTSizeWarning)
     row, x, var, rolls, init = args
@@ -174,11 +227,7 @@ def fit_one(args):
         r = least_squares(resid, v0, bounds=(lo, hi), x_scale=scale, diff_step=1e-3, max_nfev=MAX_NFEV)
         if best is None or r.cost < best.cost:
             best = r
-    J = best.jac
-    try:
-        cov = np.linalg.inv(J.T @ J)[:2, :2]
-    except np.linalg.LinAlgError:
-        cov = np.full((2, 2), np.nan)
+    cov = shear_cov(resid, best.x)          # central differences; see shear_cov
     dof = x.size - len(FREE)
     return best.x, cov, 2 * best.cost / dof
 
@@ -193,6 +242,9 @@ def main():
     ap.add_argument("--limit", type=int, default=0)
     ap.add_argument("--subset", type=int, default=0, help="random subset of this many rows (seed 0)")
     ap.add_argument("--max_nfev", type=int, default=200)
+    ap.add_argument("--recov", default=None,
+                    help="existing merged fit file: only recompute each galaxy's covariance at its fitted "
+                         "parameters (central differences, ~5 s/galaxy) and write --out; no refitting")
     ap.add_argument("--shard", type=int, default=0, help="this job's shard (0-based), for job arrays")
     ap.add_argument("--n_shards", type=int, default=1)
     ap.add_argument("--procs", type=int, default=8)
@@ -201,6 +253,24 @@ def main():
     a = ap.parse_args()
     FW.load_psf_table(a.psf_table)
     t, noisy, clean, var, sig, rolls = C.load(a.data)
+    if a.recov:
+        R = dict(np.load(a.recov))
+        sel = np.array_split(np.arange(len(R["idx"])), a.n_shards)[a.shard]
+        jobs = [(t.iloc[int(R["idx"][k])].to_dict(), noisy[int(R["idx"][k])].astype(np.float64),
+                 var[int(R["idx"][k])].astype(np.float64), list(rolls), R["est"][k]) for k in sel]
+        t0 = time.time()
+        with Pool(a.procs, initializer=_worker_init, initargs=(a.psf_table,)) as pool:
+            covs = []
+            for k, c in enumerate(pool.imap(recov_one, jobs, chunksize=1)):
+                covs.append(c)
+                if k % 50 == 0:
+                    print(k, f"{time.time() - t0:.0f}s", flush=True)
+        out = {k: v[sel] for k, v in R.items() if k not in ("prior_var", "names")}
+        out["cov"] = np.array(covs)
+        Path(a.out).parent.mkdir(parents=True, exist_ok=True)
+        np.savez(a.out, prior_var=R["prior_var"], names=R["names"], **out)
+        print(f"wrote {a.out}: recomputed covariances for {len(sel)} fits")
+        return
     tr, va, te = C.group_split(t, seed=0, fold=a.fold)
     idx = {"train": tr, "val": va, "test": te}[a.split]
     global MAX_NFEV
