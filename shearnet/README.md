@@ -271,10 +271,13 @@ the NLL models need simulations (N3/N4: 60k new sims, 20% real rows per batch).
 4. `cd shearnet/slurm && mkdir -p logs`, edit `config.sh` (REPO, CONDA_ENV, partition/account).
 5. `sbatch 01_prep_and_baseline.sh` -- arrays + E6/N4 predictions + baseline scores (~20-40 min).
 6. Quick fit check (200 random test galaxies, 10 tasks):
-   `jid=$(FITS_NAME=fits_sub200 SUBSET=200 sbatch --parsable --array=0-9 02_shearfit_array.sh)`
-   `FITS_NAME=fits_sub200 sbatch --dependency=afterok:$jid 03_merge_and_score.sh`
-   Full test split (50 tasks): the same with `FITS_NAME=fits_full` and no `SUBSET` / `--array`.
+   `jid=$(sbatch --parsable --array=0-9 --export=ALL,FITS_NAME=fits_sub200,SUBSET=200,N_SHARDS=10 02_shearfit_array.sh)`
+   `sbatch --dependency=afterok:$jid --export=ALL,FITS_NAME=fits_sub200 03_merge_and_score.sh`
+   Full test split (50 shards): `--export=ALL,FITS_NAME=fits_full` and no `SUBSET`/`N_SHARDS`/`--array`.
+   Validation split (for calibrating the fit's errors): `--export=ALL,FITS_NAME=fits_val,SPLIT=val`.
+   Re-run one shard of a 50-shard run: `--array=3` (N_SHARDS stays 50).
    03 scores whatever shards exist, so it can also be run early (unfinished shards are left out).
+   All scripts request `--partition=b40x4` (edit the #SBATCH headers for another cluster).
 7. Read `runs/score_<FITS_NAME>_vs_net.txt`: if the fit's sky sigma_eff is clearly below N4's on the same rows,
    the network is the limiting factor and the next step is training it on the fit outputs; if not,
    forward-model mismatch / data information is the limit.

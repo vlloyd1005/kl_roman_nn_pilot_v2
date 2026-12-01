@@ -4,6 +4,9 @@
 #SBATCH --mem=8G
 #SBATCH --time=00:30:00
 #SBATCH --output=logs/%x_%j.out
+#SBATCH --partition=b40x4
+#SBATCH --nodes=1
+#SBATCH --ntasks-per-node=1
 # Step 3: merge the fit shards and compare fit vs network on the same galaxies (paired bootstrap).
 # Uses whatever shards exist in $RUNS/$FITS_NAME (missing/unfinished shards are simply left out).
 #   FITS_NAME=fits_sub200 sbatch 03_merge_and_score.sh

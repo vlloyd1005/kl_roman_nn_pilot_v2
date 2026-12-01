@@ -8,9 +8,7 @@ export PSF=$REPO/shearnet/models/psf_os5.npz
 export PARQUET=$REPO/kl_roman_nn_v3_lsnr10x/kl_roman_nn_v3_lsnr10x.parquet
 export CONDA_ENV=klpipe
 
-# SLURM settings used by the sbatch scripts (edit or override on the sbatch command line)
-export SBATCH_PARTITION=${SBATCH_PARTITION:-}        # e.g. "short"; empty = cluster default
-export SBATCH_ACCOUNT=${SBATCH_ACCOUNT:-}
+# Partition / node settings live in the #SBATCH headers of each script (b40x4 by default).
 
 activate_env() {
     source "$(conda info --base)/etc/profile.d/conda.sh"

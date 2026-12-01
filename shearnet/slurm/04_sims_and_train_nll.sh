@@ -2,8 +2,11 @@
 #SBATCH --job-name=kl_train_nll
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=48G
-#SBATCH --time=12:00:00
+#SBATCH --time=08:00:00          # b40x4 max; use b40x4-long (48 h) for more
 #SBATCH --output=logs/%x_%j.out
+#SBATCH --partition=b40x4
+#SBATCH --nodes=1
+#SBATCH --ntasks-per-node=1
 # Optional: more simulations and a longer NLL training (the N3/N4 recipe at larger scale).
 # N3/N4 used 60k sims and overfit them after ~2k steps; E6 used 240k.
 set -euo pipefail

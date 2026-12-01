@@ -4,6 +4,9 @@
 #SBATCH --mem=16G
 #SBATCH --time=01:00:00
 #SBATCH --output=logs/%x_%j.out
+#SBATCH --partition=b40x4
+#SBATCH --nodes=1
+#SBATCH --ntasks-per-node=1
 # Step 1: parquet -> arrays, then predictions + scores for the existing models (E6 MSE, N4 NLL).
 set -euo pipefail
 source "${SLURM_SUBMIT_DIR:-$(dirname "$0")}/config.sh"   # submit from shearnet/slurm
