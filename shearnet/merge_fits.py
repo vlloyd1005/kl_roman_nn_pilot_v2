@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Merge shearfit.py shard outputs into one prediction file for score.py."""
 import argparse
+from pathlib import Path
 import numpy as np
 
 ap = argparse.ArgumentParser()
@@ -14,6 +15,7 @@ o = np.argsort(out["idx"])
 out = {k: v[o] for k, v in out.items()}
 pv = {float(z["prior_var"]) for z in Z}
 assert len(pv) == 1, "shards used different shear priors"
+Path(a.out).parent.mkdir(parents=True, exist_ok=True)
 np.savez(a.out, prior_var=pv.pop(), names=Z[0]["names"], **out)
 print(f"merged {len(a.shards)} shards, {len(out['idx'])} galaxies -> {a.out}; "
       f"median chi2/dof {np.median(out['chi2']):.3f}, chi2/dof > 1.2: {np.mean(out['chi2'] > 1.2):.3f}")

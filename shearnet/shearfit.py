@@ -28,6 +28,7 @@ Then calibrate (m, c) per component on a validation split and weight by 1 / sigm
 Gauss-Newton covariance (in the numpy tests this matched the Fisher-at-estimate weights).
 """
 import argparse
+from pathlib import Path
 import math
 import time
 from multiprocessing import Pool
@@ -211,6 +212,7 @@ def main():
     true = t.iloc[idx][C.TARGETS].to_numpy()
     # pred/cov/true/idx in score.py format; cov is the posterior under the fit's N(0, SHEAR_PRIOR^2)
     # shear prior, recorded as prior_var so score.py removes the right prior when de-shrinking
+    Path(a.out).parent.mkdir(parents=True, exist_ok=True)
     np.savez(a.out, idx=idx, pred=est[:, :2], cov=cov, true=true, prior_var=SHEAR_PRIOR ** 2,
              est=est, names=np.array(FREE), chi2=chi2)
     print(f"wrote {a.out}  (median chi2/dof {np.median(chi2):.3f})")

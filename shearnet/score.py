@@ -277,6 +277,7 @@ def main():
             print(f"  {p}: {np.median(d) * 100:+.1f}%  [16-84%: {np.percentile(d, 16) * 100:+.1f}, {np.percentile(d, 84) * 100:+.1f}]  "
                   f"P(better)={np.mean(d < 0):.2f}")
     if a.out:
+        Path(a.out).parent.mkdir(parents=True, exist_ok=True)
         json.dump(allres, open(a.out, "w"), indent=1, default=float)
 
 
