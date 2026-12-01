@@ -11,15 +11,16 @@ limiting factor" benchmark at x10, and as a refinement step after the network.
 
 Checked on the real x10 mocks: --check_truth gives chi2/pix 0.99-1.04 at the truth, and the
 (g+, gx, theta) -> (g1, g2) and pixel-origin conventions match the table.  A converged fit
-costs ~5 CPU-minutes per galaxy (GalSim renders ~0.09 s), so run it as a job array:
+costs ~5 CPU-minutes per galaxy (GalSim renders ~0.09 s; with the fixes of 2026-12-01 fits reach chi2/dof at or below the
+truth value), so run it as a job array:
     python shearfit.py ... --shard $SLURM_ARRAY_TASK_ID --n_shards 50 --out fits/shard_$SLURM_ARRAY_TASK_ID.npz
     python merge_fits.py fits/shard_*.npz --out fits/pred_test.npz
     python score.py runs/N4/pred_test.npz fits/pred_test.npz   # paired comparison on common rows
 
 Per galaxy:
-  * free: g+, gx, cosi, theta_int, ln r(F129=F158), ln r(Ha), ln r(cont), ln flux x4,
-    centroids (img shared, Ha, cont), ln vcirc, v0, ln h/r, ln vel.rscale, ln dispersion
-  * priors (as in the mocks): ln vcirc ~ N(ln prior.vel.vcirc.loc, 0.1128); ln h/r ~ N(HR_LOC, 0.322);
+  * free: g+, gx, cosi, theta_int, ln r(F129=F158=cont), ln r(Ha), ln flux x4,
+    centroids (F129, F158, Ha, cont: independent, as in the mocks), ln vcirc, v0, ln h/r, ln vel.rscale, ln dispersion
+  * priors (as in the mocks): ln vcirc ~ N(prior.vel.vcirc.loc [already ln], 0.1128); ln h/r ~ N(HR_LOC, 0.322);
     centroids ~ N(0, 0.11"); dispersion ~ N(prior.Halpha.dispersion.loc, 11.3);
     ln vel.rscale ~ N(ln r_img - 0.693, 0.69); shear ~ N(0, 0.1) per component (weak);
   * starts: photometric PA and PA + pi (velocity sign); + PA +- pi/2 for round images (q > 0.75);
@@ -33,6 +34,9 @@ import math
 import time
 from multiprocessing import Pool
 
+import warnings
+
+import galsim
 import numpy as np
 from scipy.optimize import least_squares
 
@@ -43,9 +47,19 @@ HR_LOC = math.log(0.25)      # CHECK against the mock prior on h_over_r (loc of 
 SHEAR_PRIOR = 0.1
 MAX_NFEV = 200
 PIXS = FW.PIX
-FREE = ["gp", "gx", "cosi", "theta", "lnr_img", "lnr_ha", "lnr_cont", "lnF129", "lnF158", "lnFha", "lnFcont",
-        "x_img", "y_img", "x_ha", "y_ha", "x_c", "y_c", "lnv", "v0", "lnhr", "lnrv", "disp"]
-STEP = dict(gp=0.004, gx=0.004, cosi=0.004, theta=0.004, x_img=0.003, y_img=0.003, x_ha=0.003, y_ha=0.003,
+FREE = ["gp", "gx", "cosi", "theta", "lnr_img", "lnr_ha", "lnF129", "lnF158", "lnFha", "lnFcont",
+        "x_img", "y_img", "x_158", "y_158", "x_ha", "y_ha", "x_c", "y_c", "lnv", "v0", "lnhr", "lnrv", "disp"]
+# Hard bounds (from the v3 mock priors: radii <= 3", cos i in [0.05, 0.95], dispersion in [5, 150]).
+# Without them the fit can wander to huge radii (the faint continuum is barely constrained), where
+# GalSim asks for 10^4-10^5-pixel FFTs (GB of memory).  Unlisted parameters are unbounded.
+BOUNDS = dict(gp=(-0.6, 0.6), gx=(-0.6, 0.6), cosi=(0.04, 0.96),
+              lnr_img=(math.log(0.01), math.log(3.0)), lnr_ha=(math.log(0.01), math.log(3.0)),
+              lnrv=(math.log(0.003), math.log(4.0)),
+              lnhr=(math.log(0.03), math.log(1.5)), lnv=(math.log(15.0), math.log(800.0)),
+              v0=(-600.0, 600.0), disp=(5.0, 150.0),
+              x_img=(-0.6, 0.6), y_img=(-0.6, 0.6), x_158=(-0.6, 0.6), y_158=(-0.6, 0.6), x_ha=(-0.6, 0.6), y_ha=(-0.6, 0.6),
+              x_c=(-0.6, 0.6), y_c=(-0.6, 0.6))
+STEP = dict(gp=0.004, gx=0.004, cosi=0.004, theta=0.004, x_img=0.003, y_img=0.003, x_158=0.003, y_158=0.003, x_ha=0.003, y_ha=0.003,
             x_c=0.003, y_c=0.003, v0=3.0, disp=2.0)
 
 
@@ -57,10 +71,11 @@ def to_truth_dict(u, z):
          "z": z, "vel.vcirc": math.exp(u["lnv"]), "vel.v0": u["v0"], "vel.rscale": math.exp(u["lnrv"]),
          "Halpha.dispersion": u["disp"], "Halpha.flux": math.exp(u["lnFha"]), "Halpha.rscale": math.exp(u["lnr_ha"]),
          "Halpha.x0": u["x_ha"], "Halpha.y0": u["y_ha"],
-         "Halpha.cont.flux_per_nm": math.exp(u["lnFcont"]), "Halpha.cont.rscale": math.exp(u["lnr_cont"]),
+         "Halpha.cont.flux_per_nm": math.exp(u["lnFcont"]), "Halpha.cont.rscale": r_img,
          "Halpha.cont.x0": u["x_c"], "Halpha.cont.y0": u["y_c"]}
-    for b in ("F129", "F158"):
-        p.update({f"{b}.flux": math.exp(u["lnF" + b[1:]]), f"{b}.rscale": r_img, f"{b}.x0": u["x_img"], f"{b}.y0": u["y_img"]})
+    # F129 and F158 share size and shape but have independent centroids (as in the mocks)
+    p.update({"F129.flux": math.exp(u["lnF129"]), "F129.rscale": r_img, "F129.x0": u["x_img"], "F129.y0": u["y_img"],
+              "F158.flux": math.exp(u["lnF158"]), "F158.rscale": r_img, "F158.x0": u["x_158"], "F158.y0": u["y_158"]})
     return p
 
 
@@ -89,20 +104,30 @@ def moments(img, win=2.5):
     return cx, cy, pa, math.sqrt(l2 / l1), math.sqrt(l1), t
 
 
+def _worker_init(psf_table):
+    warnings.simplefilter("error", galsim.errors.GalSimFFTSizeWarning)
+    FW.load_psf_table(psf_table)
+
+
 def fit_one(args):
+    warnings.simplefilter("error", galsim.errors.GalSimFFTSizeWarning)
     row, x, var, rolls, init = args
     z = float(row["truth.z"])
     w = 1.0 / np.sqrt(np.clip(var, 1e-12, None))
-    mu = dict(lnv=math.log(float(row["prior.vel.vcirc.loc"])), disp=float(row["prior.Halpha.dispersion.loc"]))
+    # prior.vel.vcirc.loc is already ln(v_circ / km s^-1) (TF mean); dispersion loc is in km/s
+    mu = dict(lnv=float(row["prior.vel.vcirc.loc"]), disp=float(row["prior.Halpha.dispersion.loc"]))
     sig = np.sqrt(np.median(var.reshape(6, -1), 1))
     img = x[0] / sig[0] + x[1] / sig[1]
     cx, cy, pa, q, size, _ = moments(img)
+    cx129, cy129 = moments(x[0] / sig[0])[:2]
+    cx158, cy158 = moments(x[1] / sig[1])[:2]
     hr = math.exp(HR_LOC)
     c0 = math.sqrt(max(min((q * q - hr * hr) / (1 - hr * hr), 0.9), 0.05 ** 2))
     r0 = max(size * PIXS / 1.6, 0.06)
     # NOTE: forward.py's pixel/array convention -- check that (cx - 15.5) * PIX matches truth x0 on a few rows
     u0 = dict(gp=0.0, gx=0.0, cosi=c0, theta=pa, lnr_img=math.log(r0), lnr_ha=math.log(r0) + 0.12,
-              lnr_cont=math.log(r0), x_img=(cx - 15.5) * PIXS, y_img=(cy - 15.5) * PIXS,
+              x_img=(cx129 - 15.5) * PIXS, y_img=(cy129 - 15.5) * PIXS,
+              x_158=(cx158 - 15.5) * PIXS, y_158=(cy158 - 15.5) * PIXS,
               x_ha=(cx - 15.5) * PIXS, y_ha=(cy - 15.5) * PIXS, x_c=(cx - 15.5) * PIXS, y_c=(cy - 15.5) * PIXS,
               lnv=mu["lnv"], v0=0.0, lnhr=HR_LOC, lnrv=math.log(r0) - 0.693, disp=mu["disp"],
               lnF129=0.0, lnF158=0.0, lnFha=0.0, lnFcont=0.0)
@@ -122,24 +147,31 @@ def fit_one(args):
     u0["lnFha"] = math.log(max(coef[0], 1e-6))
     u0["lnFcont"] = math.log(max(coef[1], 1e-6))
     priors = [("lnv", mu["lnv"], 0.1128), ("lnhr", HR_LOC, 0.322), ("disp", mu["disp"], 11.3),
-              ("x_img", 0, 0.11), ("y_img", 0, 0.11), ("x_ha", 0, 0.11), ("y_ha", 0, 0.11),
+              ("x_img", 0, 0.11), ("y_img", 0, 0.11), ("x_158", 0, 0.11), ("y_158", 0, 0.11), ("x_ha", 0, 0.11), ("y_ha", 0, 0.11),
               ("x_c", 0, 0.11), ("y_c", 0, 0.11), ("gp", 0, SHEAR_PRIOR), ("gx", 0, SHEAR_PRIOR)]
     bad = np.full(x.size + len(priors) + 1, 1e3)
 
     def resid(v):
         u = dict(zip(FREE, v))
-        if not (0.02 < u["cosi"] < 0.995) or u["gp"] ** 2 + u["gx"] ** 2 > 0.8 or u["disp"] <= 1:
+        if u["gp"] ** 2 + u["gx"] ** 2 > 0.8:
             return bad
-        mod = render(to_truth_dict(u, z), rolls)
+        try:
+            mod = render(to_truth_dict(u, z), rolls)
+        except (galsim.errors.GalSimFFTSizeWarning, galsim.errors.GalSimError, MemoryError, ValueError):
+            return bad                      # oversized FFT or invalid profile: reject this step
         pr = [(u[k] - m_) / s for k, m_, s in priors] + [(u["lnrv"] - (u["lnr_img"] - 0.693)) / 0.69]
         return np.concatenate([((mod - x) * w).ravel(), pr])
 
     scale = np.array([STEP.get(k, 0.01) * 5 for k in FREE])
+    lo = np.array([BOUNDS.get(k, (-np.inf, np.inf))[0] for k in FREE])
+    hi = np.array([BOUNDS.get(k, (-np.inf, np.inf))[1] for k in FREE])
+    pad = np.where(np.isfinite(hi - lo), 1e-3 * (hi - lo), 0.0)
     starts = (0.0, math.pi) + ((math.pi / 2, -math.pi / 2) if q > 0.75 else ())
     best = None
     for dth in starts:
         v0 = np.array([u0[k] + (dth if k == "theta" else 0.0) for k in FREE])
-        r = least_squares(resid, v0, x_scale=scale, diff_step=1e-3, max_nfev=MAX_NFEV)
+        v0 = np.clip(v0, lo + pad, hi - pad)
+        r = least_squares(resid, v0, bounds=(lo, hi), x_scale=scale, diff_step=1e-3, max_nfev=MAX_NFEV)
         if best is None or r.cost < best.cost:
             best = r
     J = best.jac
@@ -200,7 +232,7 @@ def main():
     jobs = [(t.iloc[i].to_dict(), noisy[i].astype(np.float64), var[i].astype(np.float64), list(rolls), ini)
             for i, ini in zip(idx, inits)]
     t0 = time.time()
-    with Pool(a.procs, initializer=FW.load_psf_table, initargs=(a.psf_table,)) as pool:
+    with Pool(a.procs, initializer=_worker_init, initargs=(a.psf_table,)) as pool:
         res = []
         for k, r in enumerate(pool.imap(fit_one, jobs, chunksize=1)):
             res.append(r)
