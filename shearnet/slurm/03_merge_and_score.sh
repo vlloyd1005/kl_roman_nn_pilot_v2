@@ -5,10 +5,14 @@
 #SBATCH --time=00:30:00
 #SBATCH --output=logs/%x_%j.out
 # Step 3: merge the fit shards and compare fit vs network on the same galaxies (paired bootstrap).
+# Uses whatever shards exist in $RUNS/$FITS_NAME (missing/unfinished shards are simply left out).
+#   FITS_NAME=fits_sub200 sbatch 03_merge_and_score.sh
 set -euo pipefail
 source "${SLURM_SUBMIT_DIR:-$(dirname "$0")}/config.sh"   # submit from shearnet/slurm
 activate_env
 
-python merge_fits.py "$RUNS"/fits/shard_*.npz --out "$RUNS/fits/pred_test.npz"
-python score.py "$RUNS/N4/aux_test.npz" "$RUNS/fits/pred_test.npz" "$RUNS/E6/pred_test.npz" \
-    --data "$DATA" --common_rows --out "$RUNS/score_fit_vs_net.json" | tee "$RUNS/score_fit_vs_net.txt"
+FN=${FITS_NAME:-fits}
+FITDIR="$RUNS/$FN"
+python merge_fits.py "$FITDIR"/shard_*.npz --out "$FITDIR/pred_test.npz"
+python score.py "$RUNS/N4/aux_test.npz" "$FITDIR/pred_test.npz" "$RUNS/E6/pred_test.npz" \
+    --data "$DATA" --common_rows --out "$RUNS/score_${FN}_vs_net.json" | tee "$RUNS/score_${FN}_vs_net.txt"
