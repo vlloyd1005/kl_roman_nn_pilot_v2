@@ -244,6 +244,10 @@ def main():
             keep &= set(np.load(p)["idx"].tolist())
     def get(p):
         idx, pred, cov, true, pv = load_pred(p)
+        _, first = np.unique(idx, return_index=True)
+        if len(first) < len(idx):
+            print(f"WARNING: {p}: {len(idx) - len(first)} duplicate rows dropped")
+            idx, pred, cov, true = idx[first], pred[first], cov[first], true[first]
         if keep is not None:
             m = np.isin(idx, list(keep))
             o = np.argsort(idx[m])

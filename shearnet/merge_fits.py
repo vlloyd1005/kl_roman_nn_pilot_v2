@@ -11,8 +11,13 @@ a = ap.parse_args()
 Z = [np.load(p) for p in a.shards]
 Z = [z for z in Z if len(z["idx"])]
 out = {k: np.concatenate([z[k] for z in Z]) for k in ("idx", "pred", "cov", "true", "est", "chi2")}
-o = np.argsort(out["idx"])
+# duplicates (e.g. shards from two runs written into one folder): keep the lower-chi2 fit per row
+o = np.lexsort((out["chi2"], out["idx"]))
 out = {k: v[o] for k, v in out.items()}
+first = np.r_[True, out["idx"][1:] != out["idx"][:-1]]
+if (~first).any():
+    print(f"WARNING: {int((~first).sum())} duplicate rows dropped (mixed runs in one folder?)")
+out = {k: v[first] for k, v in out.items()}
 pv = {float(z["prior_var"]) for z in Z}
 assert len(pv) == 1, "shards used different shear priors"
 Path(a.out).parent.mkdir(parents=True, exist_ok=True)
