@@ -1,0 +1,10 @@
+real train 9352 val 2056 test 2073; sims 60000
+init from /home/claude/runs/N3_sims/model.pt missing [] unexpected []
+trainable params 1217742
+start val_nll -4.8515
+ep   0 train_nll 0.6160 val_nll -5.0075 r_g+ 0.376 r_gx 0.518 312s *
+ep   1 train_nll 0.5577 val_nll -5.0618 r_g+ 0.381 r_gx 0.552 303s *
+ep   2 train_nll 0.5412 val_nll -5.0717 r_g+ 0.383 r_gx 0.558 305s *
+ep   3 train_nll 0.5361 val_nll -5.0778 r_g+ 0.377 r_gx 0.562 300s *
+ep   4 train_nll 0.5425 val_nll -5.0840 r_g+ 0.379 r_gx 0.563 293s *
+ep   5 train_nll 0.5394 val_nll -5.0849 r_g+ 0.378 r_gx 0.564 291s *

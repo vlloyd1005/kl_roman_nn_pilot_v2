@@ -1,0 +1,20 @@
+#!/bin/bash
+#SBATCH --job-name=kl_shearfit
+#SBATCH --array=0-49
+#SBATCH --cpus-per-task=8
+#SBATCH --mem=16G
+#SBATCH --time=04:00:00
+#SBATCH --output=logs/%x_%A_%a.out
+# Step 2: maximum-posterior fit of every test galaxy with forward.py, started from N4's predictions.
+# 2073 test galaxies / 50 tasks ≈ 42 per task; ≈5 CPU-min per galaxy -> ≈30 min per task on 8 cores.
+# Quick look first: add  --subset 200  to fit a random 200-galaxy subset (same rows in every task).
+set -euo pipefail
+source "${SLURM_SUBMIT_DIR:-$(dirname "$0")}/config.sh"   # submit from shearnet/slurm
+activate_env
+mkdir -p "$RUNS/fits"
+
+python shearfit.py --data "$DATA" --split test --psf_table "$PSF" \
+    --init_pred "$RUNS/N4/aux_test.npz" \
+    --procs "$SLURM_CPUS_PER_TASK" --max_nfev 200 \
+    --shard "$SLURM_ARRAY_TASK_ID" --n_shards "${SLURM_ARRAY_TASK_COUNT:-50}" \
+    --out "$RUNS/fits/shard_${SLURM_ARRAY_TASK_ID}.npz"

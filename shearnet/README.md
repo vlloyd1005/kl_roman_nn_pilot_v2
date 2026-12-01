@@ -206,3 +206,74 @@ about 100 s per 500-step epoch; a GPU will be much faster.
 
 Dependencies: numpy, pandas, pyarrow, torch (CPU is fine), galsim (Roman PSF),
 scipy, scikit-learn, lightgbm, matplotlib.
+
+---
+
+## v3 / x10: sky-shear scoring, 2x2 NLL head, fit refinement (branch `shearnet-nll-scoring`)
+
+Everything below is for the v3 **x10** set (`kl_roman_nn_v3_lsnr10x`), test split = `group_split(seed=0)` (2,073 rows).
+
+### The yardstick: `score.py`
+Every model is judged on the same numbers, overall and in cos i bins [0.05,0.3) [0.3,0.6) [0.6,0.95]:
+
+* **sky sigma_eff** (headline): each galaxy's posterior (mean, 2x2 covariance) is turned into a likelihood
+  for its own shear by removing the training prior (`Lambda = Sigma_post^-1 - Sigma_prior^-1`, per galaxy:
+  no global de-shrink), rotated to the sky with theta_int, combined with inverse-covariance weights,
+  calibrated by GLS (m1, m2, c1, c2), and reported as the per-galaxy-equivalent noise of the weighted mean
+  (`sig_sky_eff`), with the prediction from the covariances alone (`sig_sky_pred`) and bootstrap 16-84%;
+* per component (galaxy frame): m, c, sigma_eff, inverse-variance-weighted sigma_eff;
+* calibration: pull std and robust std per component, pull std by predicted-sigma quintile,
+  mean chi2 of the 2-D residual (target 2), 68/95% ellipse coverage;
+* with several files: a **paired bootstrap** of the sky sigma_eff change vs the first file.
+
+```
+python score.py runs/E6/pred_test.npz runs/N4/aux_test.npz --data data/v3x10
+python score.py runs/N4/aux_test.npz runs/fits/pred_test.npz --data data/v3x10 --common_rows
+```
+Input npz: `idx, pred (N,2), true (N,2)` and `cov (N,2,2)` (or `sigma (N,2)`); optional `prior_var`
+(variance of the prior the posterior was formed under; default that of U(-0.1, 0.1)).
+
+### Results (test, n = 2073) -- `results_x10/score_test.txt`
+
+| model | sky sigma_eff [16-84%] | paired vs E6 | m1 / m2 | sky sigma: cos i < 0.3 / 0.3-0.6 / > 0.6 | chi2 (2), cover 68/95 |
+|---|---|---|---|---|---|
+| E6 (MSE, released) | 0.0547 [0.053, 0.057] | -- | +0.016 / -0.019 | 0.159 / 0.064 / 0.035 | 2.06, 0.64/0.97 |
+| E5+E6 ensemble | 0.0554 | +1.5% | +0.019 / -0.012 | 0.158 / 0.069 / 0.036 | 2.04 |
+| N3: 2x2 NLL, warm start E6, +60k new sims | 0.0542 | -0.9% [-2.9, +1.7] | -0.009 / -0.041 | 0.148 / 0.063 / 0.035 | 2.05, 0.64/0.97 |
+| **N4: N3 + full 32 px stamps** | **0.0538** | -1.8% [-3.8, +0.5] | -0.008 / -0.039 | 0.148 / 0.066 / 0.035 | 2.07, 0.64/0.97 |
+
+All models share a sky c1 of about +0.004 (~4 sigma): check with a constant-shear simulation set.
+Fine-tuning on the 9.4k real training rows alone overfits from the first epoch (full network or heads only);
+the NLL models need simulations (N3/N4: 60k new sims, 20% real rows per batch).
+
+### New files
+* `score.py` -- the yardstick above.
+* `train3.py` -- ShearNet2 body with a Cholesky head: Sigma = L L^T over (g+, gx), loss = Gaussian NLL
+  (mean not detached) + aux. `--init` warm-starts from a train2 (MSE) checkpoint (the old logsig head seeds
+  the Cholesky diagonal) or a train3 checkpoint; `--train_only head,mu,chol` freezes the rest.
+  Writes `pred_{val,test}.npz` with `cov`.
+* `dump_aux.py` -- a train3 checkpoint's mean, covariance and auxiliary predictions (cos i, theta, v sin i, h/r);
+  its output is both a `score.py` input and the starting point for `shearfit.py`.
+* `shearfit.py` -- maximum-posterior fit of each galaxy with `forward.py` (all 22 parameters, catalogue priors,
+  weak N(0, 0.1) shear prior, starts at theta and theta+pi), Gauss-Newton covariance, `--shard/--n_shards`
+  for job arrays. Checked: chi2/pix at the truth 0.99-1.04 on real stamps; conventions match the table.
+  Cost ~5 CPU-min per galaxy.
+* `merge_fits.py` -- merges shard outputs into one `score.py` input.
+* `models/shearnet_N3_nll.pth`, `models/shearnet_N4_nll.pth` -- the NLL checkpoints (train3 format; ordinary git
+  files, not LFS, ~5 MB each; load with `torch.load` like the .pt files).
+* `slurm/` -- job scripts for the steps below; `../klfisher/` -- the numpy Fisher-bound tools.
+
+### Running on a cluster
+1. `git clone -b shearnet-nll-scoring https://github.com/vlloyd1005/kl_roman_nn_pilot_v2 && cd kl_roman_nn_pilot_v2`
+2. `git lfs pull --include="kl_roman_nn_v3_lsnr10x/kl_roman_nn_v3_lsnr10x.parquet,shearnet/models/*"`
+3. Environment (once): `conda activate klpipe && pip install torch pyarrow galsim pandas scipy matplotlib`
+   (skip what is already installed; `python -c "import torch, galsim, pyarrow"` must work).
+4. `cd shearnet/slurm && mkdir -p logs`, edit `config.sh` (REPO, CONDA_ENV, partition/account).
+5. `sbatch 01_prep_and_baseline.sh` -- arrays + E6/N4 predictions + baseline scores (~20-40 min).
+6. Quick fit check: `sbatch --array=0-9 02_shearfit_array.sh` with `--subset 200` added to its python line,
+   then `sbatch 03_merge_and_score.sh`. Full test split: `sbatch 02_shearfit_array.sh` (50 tasks).
+   Chain: `jid=$(sbatch --parsable 02_shearfit_array.sh); sbatch --dependency=afterok:$jid 03_merge_and_score.sh`.
+7. Read `runs/score_fit_vs_net.txt`: if the fit's sky sigma_eff is clearly below N4's on the same rows,
+   the network is the limiting factor and the next step is training it on the fit outputs; if not,
+   forward-model mismatch / data information is the limit.
+8. Optional: `sbatch 04_sims_and_train_nll.sh` -- 240k more sims + a longer NLL run (N5), scored vs N4.

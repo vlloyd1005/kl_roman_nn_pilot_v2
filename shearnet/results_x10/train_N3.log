@@ -1,0 +1,16 @@
+real train 9352 val 2056 test 2073; sims 60000
+init from models/shearnet_E6.pt missing ['chol.weight', 'chol.bias'] unexpected []
+trainable params 1217742
+start val_nll -5.0756
+ep   0 train_nll 0.5777 186s
+ep   1 train_nll 0.5770 val_nll -5.0852 r_g+ 0.385 r_gx 0.563 185s *
+ep   2 train_nll 0.5646 187s
+ep   3 train_nll 0.5537 val_nll -5.0856 r_g+ 0.377 r_gx 0.565 189s *
+ep   4 train_nll 0.5480 183s
+ep   5 train_nll 0.5395 val_nll -5.0839 r_g+ 0.373 r_gx 0.566 184s
+ep   6 train_nll 0.5221 186s
+ep   7 train_nll 0.5110 val_nll -5.0800 r_g+ 0.376 r_gx 0.566 189s
+ep   8 train_nll 0.5092 193s
+ep   9 train_nll 0.4986 val_nll -5.0784 r_g+ 0.376 r_gx 0.565 187s
+ep  10 train_nll 0.4903 181s
+ep  11 train_nll 0.4921 val_nll -5.0740 r_g+ 0.376 r_gx 0.564 190s
