@@ -22,9 +22,16 @@ SN = 0.26
 plt.rcParams.update({"font.size": 10, "axes.spines.top": False, "axes.spines.right": False})
 
 
+POSTERIOR = False          # --posterior: plot the raw posterior means/covariances instead
+SKY_NOTE = "rotated with the true θ"
+
+
 def lik(path, prior_var=None):
     idx, pred, cov, true, pv = load_pred(path)
-    g, Lam = likelihoods(pred, cov, pv if prior_var is None else prior_var)
+    if POSTERIOR:
+        g, Lam = pred.copy(), np.linalg.inv(cov)
+    else:
+        g, Lam = likelihoods(pred, cov, pv if prior_var is None else prior_var)
     # marginal likelihood sigma per component (inf where a direction carries no information)
     with np.errstate(divide="ignore", invalid="ignore"):
         C = np.linalg.pinv(Lam, hermitian=True)
@@ -109,8 +116,9 @@ def fig_pred_true(ests, names, fis, frame, theta, out, lim=0.25):
     cb.set_label("Fisher (best possible) σ of this component\n(darker = more information in the pixels)")
     fig.text(0.02, 0.005, "Error bars drawn only where the estimator's σ < 0.1 (otherwise they span the panel); "
              "estimates beyond the axes are pinned to the edge.", fontsize=8, color="0.35")
-    fig.suptitle(("Galaxy frame" if frame == "gal" else "Sky frame (rotated with the true θ)")
-                 + ": likelihood estimates with 1σ error bars", x=0.02, ha="left", fontsize=12)
+    fig.suptitle(("Galaxy frame" if frame == "gal" else f"Sky frame ({SKY_NOTE})")
+                 + (": posterior means (prior included) with 1σ error bars" if POSTERIOR else
+                    ": likelihood estimates (prior removed) with 1σ error bars"), x=0.02, ha="left", fontsize=12)
     fig.savefig(out, dpi=150, bbox_inches="tight"); plt.close(fig)
 
 
@@ -253,7 +261,8 @@ def fig_sky(ests, names, fis, theta, out, nshow=49, seed=1):
     ax.set_xlabel("whitened sky residual, both components (clipped at ±5)"); ax.set_ylabel("density")
     ax.set_title("Are the sky error bars honest?", loc="left", fontweight="bold")
     ax.legend(fontsize=7, frameon=False, loc="upper left")
-    fig.tight_layout()
+    fig.tight_layout(rect=[0, 0, 1, 0.97])
+    fig.suptitle(f"Sky shear ({SKY_NOTE})", x=0.01, ha="left", fontsize=13)
     fig.savefig(out, dpi=150, bbox_inches="tight"); plt.close(fig)
 
 
@@ -263,7 +272,11 @@ if __name__ == "__main__":
     ap.add_argument("--fit", default=None)
     ap.add_argument("--fisher", required=True); ap.add_argument("--data", default="data/v3")
     ap.add_argument("--out", default="figs/test")
+    ap.add_argument("--posterior", action="store_true", help="plot posterior means instead of likelihood estimates")
+    ap.add_argument("--sky_note", default="rotated with the true θ",
+                    help="describes how the sky frame was formed (e.g. files from deploy_frame.py)")
     a = ap.parse_args()
+    POSTERIOR = a.posterior; SKY_NOTE = a.sky_note
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     fz = np.load(a.fisher); fis = {"idx": fz["idx"], "cov": fz["cov"]}
     ds = [lik(a.net), lik(a.hyb)] + ([lik(a.fit)] if a.fit else [])
@@ -272,6 +285,10 @@ if __name__ == "__main__":
     t = pd.read_parquet(Path(a.data) / "table.parquet", columns=["truth.cosi", "truth.theta_int"])
     theta = t["truth.theta_int"].to_numpy()[fis["idx"]]; cosi = t["truth.cosi"].to_numpy()[fis["idx"]]
     print("n =", len(theta))
+    if a.posterior:
+        fig_pred_true(ds[:2], names[:2], fis, "gal", theta, out / "pred_vs_true_galaxy_frame_posterior.png")
+        fig_pred_true(ds[:2], names[:2], fis, "sky", theta, out / "pred_vs_true_sky_posterior.png")
+        raise SystemExit
     fig_pred_true(ds[:2], names[:2], fis, "gal", theta, out / "pred_vs_true_galaxy_frame.png")
     fig_pred_true(ds[:2], names[:2], fis, "sky", theta, out / "pred_vs_true_sky.png")
     order = [1, 2, 0] if a.fit else [0, 1]
