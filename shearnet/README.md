@@ -361,3 +361,29 @@ Distillation smoke test (`results_x10/fastfit/distill_smoke_test.txt`).
   control (16-84%: -1.4 to +4.2), i.e. no gain.
 * 1.3k teacher images are too few to transfer. The real test needs the training-split fits
   (slurm 07/08), and possibly fits on simulations.
+
+### Update 2026-12-04 (b): likelihood plots and inclination-binned NLL training
+
+`plot_lik.py` makes likelihood-only plots (training prior divided out) and likelihood stacks
+(groups of N galaxies with the closest true shear, Bernstein & Armstrong; outputs in
+`results_x10/figs_likelihood/`). `--label` names the model; `--fisher ''` colours by the model's
+own σ when no Fisher file matches the rows.
+
+Inclination-binned NLL training (one N4-recipe model per bin of the MSE model's predicted cos i):
+
+| file | what it does |
+|---|---|
+| `predict_cosi.py` | cos i from a model's aux head (E6 by default) for every real row (stored noisy stamps) and every simulation row (one seeded noise draw) |
+| `train3_binned.py` | `train3.py` restricted to one bin (`--edges`, `--bin`); training rows taken with `--margin` in cos i, validation on the exact bin; `--route true` = oracle bins on true cos i |
+| `merge_bins.py` | routes each val/test galaxy to its bin's model and writes one `pred_{val,test}.npz` (with `cosi`, `bin`) that `score.py` and `plot_lik.py` read |
+| `slurm/09a_cosi_router.sh`, `09b_train_nll_binned.sh` (array 0-2), `09c_merge_bins.sh` | the cluster run |
+
+Default edges `0,0.45,0.71414,1`: the last bin is exactly the reporting cut (predicted sin i < 0.7).
+
+```bash
+cd shearnet/slurm
+j=$(sbatch --parsable 09a_cosi_router.sh)
+k=$(sbatch --parsable --dependency=afterok:$j 09b_train_nll_binned.sh)
+sbatch --dependency=afterok:$k 09c_merge_bins.sh
+# options via --export=ALL,EDGES=...,MARGIN=...,ROUTE=true,TAG=NB_true  (change --array to match the bins)
+```

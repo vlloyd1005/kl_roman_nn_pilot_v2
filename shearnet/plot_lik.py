@@ -195,11 +195,9 @@ def bias_vs_N(sets, Ns, n_rep=50, seed=1):
 
 def fig_bias(res, out, title):
     fig, axs = plt.subplots(1, 3, figsize=(15, 4.3))
-    styles = {"N4 (NLL), sin i < 0.7": ("C0", "-"), "N4 (NLL), all": ("C0", ":"),
-              "E6 (MSE + σ), sin i < 0.7": ("C3", "-"), "E6 (MSE + σ), all": ("C3", ":"),
-              "N4 own angle, sin i < 0.7": ("C2", "-"), "N4 own angle, all": ("C2", ":")}
     for key, rows in res.items():
-        col, ls = styles.get(key, ("k", "-"))
+        col = "C3" if key.startswith("E6") else ("C2" if "own angle" in key else "C0")
+        ls = ":" if key.endswith(", all") else "-"
         Ns = [r["N"] for r in rows]
         for k, ax in enumerate(axs[:2]):
             med = [r["m"][1][k] for r in rows]
@@ -236,10 +234,13 @@ def main():
     global LAB
     ap = argparse.ArgumentParser()
     ap.add_argument("--data", default="data/v3")
-    ap.add_argument("--n4", default="runs/N4/aux_test.npz", help="N4 aux file (has predicted cos i)")
+    ap.add_argument("--n4", default="runs/N4/aux_test.npz",
+                    help="NLL prediction file with a predicted 'cosi' (N4 aux file, or merge_bins.py output)")
+    ap.add_argument("--label", default="N4", help="name of the --n4 model in titles and legends")
     ap.add_argument("--e6", default="runs/E6/pred_test.npz")
     ap.add_argument("--n4_deployed", default=None, help="deploy_frame.py output for the sky-frame plot")
-    ap.add_argument("--fisher", default="results_x10/fisher/fisher_test.npz")
+    ap.add_argument("--fisher", default="results_x10/fisher/fisher_test.npz",
+                    help="fisher_rows.py output for the same rows (colour scale); '' = use the model's own sigma")
     ap.add_argument("--sini_cut", type=float, default=0.7)
     ap.add_argument("--Ns", default="1,2,4,8,16,32")
     ap.add_argument("--out", default="results_x10/figs_likelihood")
@@ -248,6 +249,7 @@ def main():
     out.mkdir(parents=True, exist_ok=True)
     Ns = [int(x) for x in a.Ns.split(",")]
 
+    L = a.label
     n4 = lik_set(a.n4)
     aux = np.load(a.n4)
     e6 = lik_set(a.e6)
@@ -256,16 +258,20 @@ def main():
     e6 = {k: v for k, v in e6.items()}
     sini = np.sqrt(1 - np.clip(aux["cosi"], 0, 1) ** 2)
     cut = sini < a.sini_cut
-    F = np.load(a.fisher)
-    fpos = {v: i for i, v in enumerate(F["idx"])}
-    CF = F["cov"][[fpos[v] for v in n4["idx"]]]
+    F = np.load(a.fisher) if a.fisher and Path(a.fisher).is_file() and Path(a.fisher).stat().st_size else None
+    fpos = {v: i for i, v in enumerate(F["idx"])} if F is not None else {}
+    if F is not None and all(v in fpos for v in n4["idx"]):
+        CF = F["cov"][[fpos[v] for v in n4["idx"]]]
+    else:   # Fisher file is for another dataset/split: colour by the model's own likelihood error instead
+        print("WARNING: --fisher does not cover these rows; colouring by the model's own likelihood sigma")
+        CF = np.linalg.pinv(n4["Lam"], hermitian=True)
     sF = np.sqrt(np.stack([CF[:, 0, 0], CF[:, 1, 1]], 1))
     print(f"{len(cut)} test galaxies; predicted sin i < {a.sini_cut}: {cut.sum()} ({cut.mean():.0%})")
 
     # 1. unstacked likelihood plots: all galaxies and the cut
-    fig_single([n4, e6], ["N4 (2x2 NLL)", "E6 (MSE + σ head)"], [sF, sF], out / "lik_vs_true_all.png",
+    fig_single([n4, e6], [f"{L} (2x2 NLL)", "E6 (MSE + σ head)"], [sF, sF], out / "lik_vs_true_all.png",
                "Galaxy frame, all test galaxies: likelihood estimate vs truth")
-    fig_single([subset(n4, cut), subset(e6, cut)], ["N4 (2x2 NLL)", "E6 (MSE + σ head)"], [sF[cut], sF[cut]],
+    fig_single([subset(n4, cut), subset(e6, cut)], [f"{L} (2x2 NLL)", "E6 (MSE + σ head)"], [sF[cut], sF[cut]],
                out / "lik_vs_true_sini_cut.png",
                f"Galaxy frame, predicted sin i < {a.sini_cut} ({cut.sum()} galaxies): likelihood estimate vs truth")
     # 2. sky frame (deployed angle) with the cut, if given
@@ -279,8 +285,8 @@ def main():
         CFs = R @ CF @ R.transpose(0, 2, 1)
         sFs = np.sqrt(np.stack([CFs[:, 0, 0], CFs[:, 1, 1]], 1))
         LAB0, LAB = LAB, ("g₁", "g₂")
-        fig_single([subset(sky, cut)], ["N4, own angle"], [sFs[cut]], out / "lik_vs_true_sky_sini_cut.png",
-                   f"Sky frame (each galaxy rotated with N4's own angle, angle error propagated), "
+        fig_single([subset(sky, cut)], [f"{L}, own angle"], [sFs[cut]], out / "lik_vs_true_sky_sini_cut.png",
+                   f"Sky frame (each galaxy rotated with {L}'s own angle, angle error propagated), "
                    f"predicted sin i < {a.sini_cut}")
         LAB = LAB0
     # 2b. sky-frame sets: what galaxies in one patch of sky actually share is (g1, g2), not (g+, gx)
@@ -293,20 +299,20 @@ def main():
     sky_true = to_sky(n4)
     sky_own = to_sky(lik_set(a.n4_deployed)) if a.n4_deployed else None
     # 3. stacked likelihoods
-    for d, nm, tag in [(subset(n4, cut), "N4", "n4"), (subset(e6, cut), "E6", "e6")]:
+    for d, nm, tag in [(subset(n4, cut), f"{L}", "n4"), (subset(e6, cut), "E6", "e6")]:
         fig_stacked(d, nm, [n for n in Ns if n in (1, 2, 4, 8)], out / f"stacked_lik_{tag}_sini_cut.png",
                     f"{nm}, predicted sin i < {a.sini_cut}: stacked likelihoods vs reference shear (galaxy frame)")
-    fig_stacked(n4, "N4", [n for n in Ns if n in (1, 2, 4, 8)], out / "stacked_lik_n4_all.png",
-                "N4, all test galaxies: stacked likelihoods vs reference shear (galaxy frame)")
+    fig_stacked(n4, f"{L}", [n for n in Ns if n in (1, 2, 4, 8)], out / "stacked_lik_n4_all.png",
+                f"{L}, all test galaxies: stacked likelihoods vs reference shear (galaxy frame)")
     LAB0, LAB = LAB, ("g₁", "g₂")
     if sky_own is not None:
-        fig_stacked(subset(sky_own, cut), "N4, own angle", [n for n in Ns if n in (1, 2, 4, 8)],
+        fig_stacked(subset(sky_own, cut), f"{L}, own angle", [n for n in Ns if n in (1, 2, 4, 8)],
                     out / "stacked_lik_n4_sky_own_theta_sini_cut.png",
-                    f"N4, predicted sin i < {a.sini_cut}: stacked likelihoods in the SKY frame "
-                    f"(each galaxy rotated with N4's own angle, angle error propagated)")
-    sky_sets = {"N4 (NLL), sin i < 0.7": subset(sky_true, cut), "N4 (NLL), all": sky_true}
+                    f"{L}, predicted sin i < {a.sini_cut}: stacked likelihoods in the SKY frame "
+                    f"(each galaxy rotated with {L}'s own angle, angle error propagated)")
+    sky_sets = {f"{L} (NLL), sin i < 0.7": subset(sky_true, cut), f"{L} (NLL), all": sky_true}
     if sky_own is not None:
-        sky_sets.update({"N4 own angle, sin i < 0.7": subset(sky_own, cut), "N4 own angle, all": sky_own})
+        sky_sets.update({f"{L} own angle, sin i < 0.7": subset(sky_own, cut), f"{L} own angle, all": sky_own})
     res_sky = bias_vs_N(sky_sets, Ns)
     fig_bias(res_sky, out / "stacking_bias_vs_N_sky.png",
              "Likelihood stacking in the SKY frame: bias and error-bar honesty vs galaxies per stack (test split)")
@@ -321,7 +327,7 @@ def main():
     print(open(out / "stacking_bias_vs_N_sky.txt").read())
     LAB = LAB0
     # 4. bias vs stack size
-    sets = {"N4 (NLL), sin i < 0.7": subset(n4, cut), "N4 (NLL), all": n4,
+    sets = {f"{L} (NLL), sin i < 0.7": subset(n4, cut), f"{L} (NLL), all": n4,
             "E6 (MSE + σ), sin i < 0.7": subset(e6, cut), "E6 (MSE + σ), all": e6}
     res = bias_vs_N(sets, Ns)
     fig_bias(res, out / "stacking_bias_vs_N.png",
