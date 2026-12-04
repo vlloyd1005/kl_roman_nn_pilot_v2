@@ -50,6 +50,9 @@ def main():
                     help="use the fit only where the NETWORK's estimated cos i exceeds this (edge-on -> network)")
     ap.add_argument("--sig_floor", type=float, default=0.0,
                     help="add this in quadrature to the fit's shear sigmas (regularises overconfident fits)")
+    ap.add_argument("--net_fallback", action="store_true",
+                    help="galaxies with no fit (e.g. skipped by shearfit --skip_cosi_below) use the network "
+                         "instead of being dropped")
     a = ap.parse_args()
 
     F, N = np.load(a.fit), np.load(a.net)
@@ -82,11 +85,27 @@ def main():
     P = Lam + np.eye(2)[None] / S.G_PRIOR_VAR
     cov = np.linalg.inv(P)
     pred = np.einsum("nij,njk,nk->ni", cov, Lam, g)
+    true = N["true"][ni]
+    flag_c, flag_d = chi2 > a.chi2_max, D2 > a.d2_max
+    if a.net_fallback:                      # add the network-only galaxies (no fit available)
+        miss = np.where(~np.isin(N["idx"], common))[0]
+        if len(miss):
+            P_m = np.linalg.inv(N["cov"][miss])
+            gm, Lm = lik(N["pred"][miss], N["cov"][miss], pv_n)
+            cov_m = np.linalg.inv(Lm + np.eye(2)[None] / S.G_PRIOR_VAR)
+            pred_m = np.einsum("nij,njk,nk->ni", cov_m, Lm, gm)
+            order = np.argsort(np.concatenate([common, N["idx"][miss]]))
+            cat = lambda u, v: np.concatenate([u, v])[order]
+            common, pred, cov, true = (cat(common, N["idx"][miss]), cat(pred, pred_m), cat(cov, cov_m),
+                                       cat(true, N["true"][miss]))
+            z = np.zeros(len(miss), bool)
+            use_fit, flag_c, flag_d, D2 = (cat(use_fit, z), cat(flag_c, z), cat(flag_d, z),
+                                           cat(D2, np.full(len(miss), np.nan)))
     Path(a.out).parent.mkdir(parents=True, exist_ok=True)
-    np.savez(a.out, idx=common, pred=pred, cov=cov, true=N["true"][ni], prior_var=S.G_PRIOR_VAR,
-             source=use_fit.astype(int), flag_chi2=chi2 > a.chi2_max, flag_d2=D2 > a.d2_max, D2=D2)
+    np.savez(a.out, idx=common, pred=pred, cov=cov, true=true, prior_var=S.G_PRIOR_VAR,
+             source=use_fit.astype(int), flag_chi2=flag_c, flag_d2=flag_d, D2=D2)
     print(f"{len(common)} galaxies: fit used for {use_fit.sum()} ({use_fit.mean():.1%}); flagged chi2 "
-          f"{(chi2 > a.chi2_max).sum()}, disagreement {(D2 > a.d2_max).sum()} -> {a.out}")
+          f"{flag_c.sum()}, disagreement {flag_d.sum()} -> {a.out}")
 
 
 if __name__ == "__main__":

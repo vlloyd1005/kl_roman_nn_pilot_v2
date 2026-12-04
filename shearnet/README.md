@@ -304,3 +304,60 @@ The cos i threshold was chosen on test: confirm it on the val split (fits_val) b
 Remaining issues: face-on fit covariances are still overconfident (chi2 4.3, 95% coverage 0.87; pull
 std 1.4-1.6 in the smallest-sigma quintile) and a few face-on fits land in a wrong theta branch with
 good chi2.  Next: calibrate the fit covariance vs sigma on val; more theta starts for face-on disks.
+
+### Update 2026-12-04: faster fit, deployment scoring, distillation (prototype)
+
+**Faster fit: `shearfit.py --fast`** (benchmark: `results_x10/fastfit/`). The original fit spends
+~95% of its time on finite-difference Jacobians (23 parameters x full 6-stamp renders). `--fast`:
+* `jac="struct"`: re-render only the stamps a parameter touches (e.g. the F158 centroid only moves
+  the F158 image) and use the component image itself for the four log-flux columns;
+* `img_fast`: imaging drawn on the fine grid and convolved with a cached (PSF x pixel) kernel instead
+  of GalSim re-drawing the Roman PSF every call (matches to chi^2 ~ 1e-3 per stamp, noise = 1024);
+* `ftol = xtol = 1e-5` (from 1e-8): converges in ~5-10 instead of ~25 evaluations per start;
+* `starts="race"`: a short run from every start, then only the best one is continued.
+  (`starts="best"`, picking by the initial chi^2 alone, chose the wrong velocity branch for 1 of 12.)
+
+| setting (12 val galaxies, CPU s per fit) | median | speed-up | same answer as original? |
+|---|---|---|---|
+| original | 77 | 1x | -- |
+| structured Jacobian + fast imaging | 37 | 1.9x | yes (\|dg\|/sigma <= 0.04) |
+| tol 1e-5 + best start | 17 | 4.3x | no: 1 wrong branch |
+| **--fast (struct + fast img + tol 1e-5 + race)** | **15** | **5.4x** | **yes (\|dg\|/sigma <= 0.07, chi^2 +0.1 total)** |
+
+On 300 random validation galaxies (177 fitted, 123 skipped with `--skip_cosi_below 0.3`):
+* fast vs original fits: median |dg|/sigma 0.02/0.01;
+* 2% move by more than 1 sigma, to a different local minimum;
+* the deployed-angle hybrid built on the fast fits scores sky sigma_eff 0.0594, against 0.0669 with
+  the original fits (-10%, P = 1.00). The original fits had a couple more outliers on these rows.
+
+So --fast loses nothing measurable here. New options:
+* `--skip_cosi_below 0.3` doesn't fit galaxies the hybrid would give to N4 anyway (-37% of fits);
+* `hybrid.py --net_fallback` puts those galaxies back with the network's estimate.
+
+Together: about 0.15-0.25 core-min per galaxy on average, against 2-2.5 before.
+
+**Deployment-realistic scoring: `deploy_frame.py`.** Rotates each estimator's galaxy-frame estimate with
+its *own* angle and inflates its covariance by the angle error (learned on the other split). Use
+this, not the true angle, for numbers that a real survey could reach. Docs section 9.5.
+
+**Distillation (prototype): `distill.py`, `slurm/07_shearfit_train_array.sh`, `slurm/08_distill.sh`.**
+* Fine-tunes N4 with NLL on the truth (fresh noise) plus `distill_w x KL(teacher || student)` on the
+  stored noisy stamps of galaxies where the hybrid used the fit.
+* The teacher term must use the same noise realisation the fit saw.
+* Production needs fits on the training split. With --fast that is ~9,400 x 15 s ≈ 40 core-hours,
+  i.e. minutes on the cluster array. Run 07 then 08; 08 also trains a distill_w = 0 control.
+
+**`torchfm.py`.** A batched, autograd-differentiable PyTorch port of `forward.py`.
+* It matches forward.py to chi^2 < 0.002 per stamp (`torchfm_check.py`).
+* On one CPU thread it is no faster: ~80 ms per galaxy render against ~65 ms. A gradient costs ~3x a
+  render, so on CPU it doesn't beat --fast.
+* It is the starting point for a GPU fit that renders thousands of galaxies per batch. That is
+  untested here.
+
+Distillation smoke test (`results_x10/fastfit/distill_smoke_test.txt`).
+* Setup: the teacher was the validation-split hybrid (1,295 galaxies where it used the fit). N4 was
+  fine-tuned for 3 x 500 steps with and without the KL term, and scored on test.
+* Sky sigma_eff: N4 0.0538; control (w = 0) 0.0544; distilled (w = 1) 0.0551. That is +1.8% vs the
+  control (16-84%: -1.4 to +4.2), i.e. no gain.
+* 1.3k teacher images are too few to transfer. The real test needs the training-split fits
+  (slurm 07/08), and possibly fits on simulations.

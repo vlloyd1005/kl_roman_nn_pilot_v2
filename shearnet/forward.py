@@ -27,7 +27,12 @@ CONV = dict(roll_sign=-1, vel_sign=+1, disp_sign=+1, ha_nm=HA_NM, os=5,
             psf_nm=0.0, lsf_kms=0.0, psf_extra_sig=0.0,
             vscale=1.0, rv_scale=1.0, amp_line=0.93, amp_cont=0.95,
             v0_sign=1.0, lam_off_pix=0.0,
-            los3d=False, n_los=32, rmode=0, vel_center=1)
+            los3d=False, n_los=32, rmode=0, vel_center=1,
+            img_fast=False)
+# img_fast: draw the imaging disk on the fine grid and convolve with a cached (PSF x pixel) kernel,
+# sampled at the native pixel centres. Matches the GalSim drawImage path to chi^2 ~ 1e-4 per stamp
+# (vs ~1024 for noise) and is ~2x faster, because GalSim otherwise re-draws the Roman PSF in k-space
+# for every render.
 
 
 @lru_cache(maxsize=4)
@@ -71,11 +76,25 @@ def _disk(flux, rscale, hr, cosi, theta, g1, g2, x0, y0):
     return g.rotate(theta * galsim.radians).shear(g1=g1, g2=g2).shift(x0, y0)
 
 
+@lru_cache(maxsize=4)
+def _img_kernel(gb, os, pupil_bin, n=241):
+    """(PSF x native pixel) drawn without further pixelisation on the fine grid."""
+    return galsim.Convolve(_psf(gb, pupil_bin), galsim.Pixel(PIX)).drawImage(
+        nx=n, ny=n, scale=PIX / os, method="no_pixel").array
+
+
 def render_imaging(p, band):
     """p: dict of truth.* values (keys without 'truth.' prefix). band 'F129'|'F158'."""
     gb = {"F129": "J129", "F158": "H158"}[band]
     obj = _disk(p[f"{band}.flux"], p[f"{band}.rscale"], p["h_over_r"], p["cosi"],
                 p["theta_int"], p["g1"], p["g2"], p[f"{band}.x0"], p[f"{band}.y0"])
+    if CONV.get("img_fast"):
+        os, pad = CONV["os"], 8
+        nf = (NPIX + 2 * pad) * os
+        I = obj.drawImage(nx=nf, ny=nf, scale=PIX / os, method="no_pixel").array
+        out = _fft_conv(I, _img_kernel(gb, os, CONV["psf_bin"])) * os ** 2
+        c = os * (np.arange(NPIX) + pad) + (os - 1) // 2
+        return out[np.ix_(c, c)]
     return galsim.Convolve(obj, _psf(gb, CONV["psf_bin"])).drawImage(
         nx=NPIX, ny=NPIX, scale=PIX).array
 
@@ -85,11 +104,22 @@ def _rot(x, y, a):
     return c * x - s * y, s * x + c * y
 
 
+_KFT_CACHE = {}
+
+
 def _fft_conv(img, ker):
     n0, n1 = img.shape
     k0, k1 = ker.shape
     s0, s1 = n0 + k0 - 1, n1 + k1 - 1
-    f = np.fft.irfft2(np.fft.rfft2(img, (s0, s1)) * np.fft.rfft2(ker, (s0, s1)), (s0, s1))
+    # the kernel's FFT depends only on the kernel and the padded size: cache it (same result, ~1/3 less FFT work)
+    key = (id(ker), ker.shape, s0, s1)
+    kf = _KFT_CACHE.get(key)
+    if kf is None or kf[0] is not ker:
+        if len(_KFT_CACHE) > 256:
+            _KFT_CACHE.clear()
+        kf = (ker, np.fft.rfft2(ker, (s0, s1)))
+        _KFT_CACHE[key] = kf
+    f = np.fft.irfft2(np.fft.rfft2(img, (s0, s1)) * kf[1], (s0, s1))
     o0, o1 = (k0 - 1) // 2, (k1 - 1) // 2
     return f[o0:o0 + n0, o1:o1 + n1]
 

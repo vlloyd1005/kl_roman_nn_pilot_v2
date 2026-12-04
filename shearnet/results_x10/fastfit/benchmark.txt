@@ -1,0 +1,18 @@
+A: original (2-point Jacobian, tol 1e-8, all starts)
+   n=12 CPU/fit median 77.3s mean 82.7s  speedup x1.0  evals nfev/njev [53.2 41.6]
+   total chi2 vs original: median +0.00, max +0.00   |delta g|/sigma median 0.000 max 0.00  rms error vs truth [0.0621 0.0431] (orig [0.0621 0.0431])
+S: structured Jacobian + fast imaging
+   n=12 CPU/fit median 36.5s mean 42.7s  speedup x1.9  evals nfev/njev [54.2 42.7]
+   total chi2 vs original: median +0.00, max +0.09   |delta g|/sigma median 0.010 max 0.04  rms error vs truth [0.062  0.0424] (orig [0.0621 0.0431])
+T: tol 1e-5 + best start only
+   n=12 CPU/fit median 17.4s mean 19.2s  speedup x4.3  evals nfev/njev [8.3 8.1]
+   total chi2 vs original: median +0.00, max +583.67   |delta g|/sigma median 0.009 max 1.79  rms error vs truth [0.085  0.0548] (orig [0.0621 0.0431])
+D: all of the above, best start
+   n=12 CPU/fit median 11.2s mean 11.7s  speedup x7.1  evals nfev/njev [8.2 8. ]
+   total chi2 vs original: median +0.00, max +583.64   |delta g|/sigma median 0.019 max 1.91  rms error vs truth [0.0867 0.0553] (orig [0.0621 0.0431])
+E: struct + fast imaging + tol 1e-5, all starts
+   n=12 CPU/fit median 29.0s mean 32.4s  speedup x2.6  evals nfev/njev [37.3 33.3]
+   total chi2 vs original: median +0.00, max +0.10   |delta g|/sigma median 0.014 max 0.07  rms error vs truth [0.0618 0.0411] (orig [0.0621 0.0431])
+R: struct + fast imaging + tol 1e-5, race starts
+   n=12 CPU/fit median 14.6s mean 15.4s  speedup x5.4  evals nfev/njev [4.9 4.8]
+   total chi2 vs original: median +0.00, max +0.10   |delta g|/sigma median 0.019 max 0.07  rms error vs truth [0.0621 0.0409] (orig [0.0621 0.0431])

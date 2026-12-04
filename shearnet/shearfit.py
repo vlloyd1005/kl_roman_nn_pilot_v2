@@ -85,6 +85,70 @@ def render(p, rolls):
     return np.stack(out)
 
 
+# Which rendered components each parameter touches.  The model is block-sparse: e.g. the F158
+# centroid only changes the F158 image, the rotation curve only changes the H-alpha line.
+# Flux parameters enter linearly, so their derivative is the component image itself (no render).
+COMPONENTS = ("F129", "F158", "line", "cont")
+TOUCH = dict(gp=COMPONENTS, gx=COMPONENTS, cosi=COMPONENTS, theta=COMPONENTS, lnhr=COMPONENTS,
+             lnr_img=("F129", "F158", "cont"), lnr_ha=("line",),
+             x_img=("F129",), y_img=("F129",), x_158=("F158",), y_158=("F158",),
+             x_ha=("line",), y_ha=("line",), lnv=("line",), v0=("line",), lnrv=("line",), disp=("line",),
+             x_c=("cont",), y_c=("cont",))
+LINEAR = dict(lnF129="F129", lnF158="F158", lnFha="line", lnFcont="cont")
+
+
+def render_components(p, rolls, which=COMPONENTS):
+    out = {}
+    if "F129" in which:
+        out["F129"] = FW.render_imaging(p, "F129")
+    if "F158" in which:
+        out["F158"] = FW.render_imaging(p, "F158")
+    if "line" in which:
+        out["line"] = np.stack([FW.render_grism(p, r, components=("line",)) for r in rolls])
+    if "cont" in which:
+        out["cont"] = np.stack([FW.render_grism(p, r, components=("cont",)) for r in rolls])
+    return out
+
+
+def _assemble(c):
+    return np.concatenate([c["F129"][None], c["F158"][None], c["line"] + c["cont"]])
+
+
+def make_struct_jac(z, rolls, w, prior_fn, lo, hi, rel_step):
+    """Forward-difference Jacobian of the weighted residual that re-renders only the components a
+    parameter touches, and uses the component image itself for (log-)flux parameters."""
+    def jac(v, *args):
+        u = dict(zip(FREE, v))
+        base = render_components(to_truth_dict(u, z), rolls)
+        m0 = _assemble(base)
+        pr0 = prior_fn(u)
+        npix = m0.size
+        J = np.zeros((npix + pr0.size, len(FREE)))
+        for j, k in enumerate(FREE):
+            if k in LINEAR:                      # d model / d lnF = component image
+                comp = LINEAR[k]
+                dm = {c: np.zeros_like(base[c]) for c in COMPONENTS}
+                dm[comp] = base[comp]
+                J[:npix, j] = (_assemble(dm) * w).ravel()
+                continue                          # no prior on fluxes
+            h = rel_step * max(1.0, abs(v[j]))
+            if v[j] + h > hi[j]:
+                h = -h
+            vv = v.copy()
+            vv[j] += h
+            uu = dict(zip(FREE, vv))
+            try:
+                new = render_components(to_truth_dict(uu, z), rolls, which=TOUCH[k])
+            except (galsim.errors.GalSimFFTSizeWarning, galsim.errors.GalSimError, MemoryError, ValueError):
+                continue                          # leave the column at zero for this step
+            c = dict(base)
+            c.update(new)
+            J[:npix, j] = ((_assemble(c) - m0) * w).ravel() / h
+            J[npix:, j] = (prior_fn(uu) - pr0) / h
+        return J
+    return jac
+
+
 def moments(img, win=2.5):
     H, W = img.shape
     yy, xx = np.mgrid[0:H, 0:W].astype(float)
@@ -104,8 +168,12 @@ def moments(img, win=2.5):
     return cx, cy, pa, math.sqrt(l2 / l1), math.sqrt(l1), t
 
 
-def _worker_init(psf_table):
+def _worker_init(psf_table, opts=None, conv=None):
     warnings.simplefilter("error", galsim.errors.GalSimFFTSizeWarning)
+    if opts:                    # pass speed options explicitly (workers may be spawned, not forked)
+        OPTS.update(opts)
+    if conv:
+        FW.CONV.update(conv)
     FW.load_psf_table(psf_table)
 
 
@@ -162,6 +230,16 @@ def recov_one(args):
     return shear_cov(resid, np.asarray(est, float))
 
 
+OPTS = dict(ftol=1e-8, xtol=1e-8, max_nfev=None, starts="all", diff_step=1e-3, jac="2-point")
+# jac: "2-point" = scipy forward differences re-rendering everything (original);
+#      "struct"  = same forward differences, but only the touched components are re-rendered and the
+#                  flux columns are exact (make_struct_jac): about 2-3x fewer render-seconds per Jacobian
+# starts: "all"  = optimise from every start (default);
+#         "best" = only optimise the start with the lowest initial chi2 (fast, but picked the wrong
+#                  velocity branch for 1 of 12 benchmark galaxies -- not recommended);
+#         "race" = a short run (race_nfev evaluations) from every start, then continue the best one.
+
+
 def fit_one(args):
     warnings.simplefilter("error", galsim.errors.GalSimFFTSizeWarning)
     row, x, var, rolls, init = args
@@ -215,18 +293,38 @@ def fit_one(args):
         pr = [(u[k] - m_) / s for k, m_, s in priors] + [(u["lnrv"] - (u["lnr_img"] - 0.693)) / 0.69]
         return np.concatenate([((mod - x) * w).ravel(), pr])
 
+    def prior_fn(u):
+        return np.array([(u[k] - m_) / s for k, m_, s in priors] + [(u["lnrv"] - (u["lnr_img"] - 0.693)) / 0.69])
+
     scale = np.array([STEP.get(k, 0.01) * 5 for k in FREE])
     lo = np.array([BOUNDS.get(k, (-np.inf, np.inf))[0] for k in FREE])
     hi = np.array([BOUNDS.get(k, (-np.inf, np.inf))[1] for k in FREE])
     pad = np.where(np.isfinite(hi - lo), 1e-3 * (hi - lo), 0.0)
     starts = (0.0, math.pi) + ((math.pi / 2, -math.pi / 2) if q > 0.75 else ())
+    v0s = [np.clip(np.array([u0[k] + (dth if k == "theta" else 0.0) for k in FREE]), lo + pad, hi - pad)
+           for dth in starts]
+    if OPTS["starts"] == "best" and len(v0s) > 1:
+        c0s = [np.sum(resid(v) ** 2) for v in v0s]
+        v0s = [v0s[int(np.argmin(c0s))]]
+    elif OPTS["starts"] == "race" and len(v0s) > 1:
+        # short run from every start, then continue only the best one to convergence
+        jac0 = (make_struct_jac(z, rolls, w, prior_fn, lo, hi, OPTS["diff_step"])
+                if OPTS.get("jac") == "struct" else "2-point")
+        short = [least_squares(resid, v, jac=jac0, bounds=(lo, hi), x_scale=scale, diff_step=OPTS["diff_step"],
+                               max_nfev=OPTS.get("race_nfev", 4), ftol=OPTS["ftol"], xtol=OPTS["xtol"]) for v in v0s]
+        v0s = [np.clip(min(short, key=lambda r_: r_.cost).x, lo + pad, hi - pad)]
     best = None
-    for dth in starts:
-        v0 = np.array([u0[k] + (dth if k == "theta" else 0.0) for k in FREE])
-        v0 = np.clip(v0, lo + pad, hi - pad)
-        r = least_squares(resid, v0, bounds=(lo, hi), x_scale=scale, diff_step=1e-3, max_nfev=MAX_NFEV)
+    nfev = njev = 0
+    for v0 in v0s:
+        jac = (make_struct_jac(z, rolls, w, prior_fn, lo, hi, OPTS["diff_step"])
+               if OPTS.get("jac") == "struct" else "2-point")
+        r = least_squares(resid, v0, jac=jac, bounds=(lo, hi), x_scale=scale, diff_step=OPTS["diff_step"],
+                          max_nfev=OPTS["max_nfev"] or MAX_NFEV, ftol=OPTS["ftol"], xtol=OPTS["xtol"])
+        nfev += r.nfev
+        njev += (r.njev or 0)
         if best is None or r.cost < best.cost:
             best = r
+    fit_one.last_counts = (nfev, njev)
     cov = shear_cov(resid, best.x)          # central differences; see shear_cov
     dof = x.size - len(FREE)
     return best.x, cov, 2 * best.cost / dof
@@ -249,8 +347,30 @@ def main():
     ap.add_argument("--n_shards", type=int, default=1)
     ap.add_argument("--procs", type=int, default=8)
     ap.add_argument("--check_truth", action="store_true")
+    ap.add_argument("--fast", action="store_true",
+                    help="speed preset: structured Jacobian, fast imaging renders, tol 1e-5, and 'race' starts "
+                         "(a short run from every start, then only the best is continued): about 5x faster "
+                         "with the same answers (benchmark in results_x10/fastfit)")
+    ap.add_argument("--jac", choices=["2-point", "struct"], default=None)
+    ap.add_argument("--tol", type=float, default=None, help="ftol = xtol for least_squares (default 1e-8)")
+    ap.add_argument("--starts", choices=["all", "best", "race"], default=None)
+    ap.add_argument("--img_fast", action="store_true")
+    ap.add_argument("--skip_cosi_below", type=float, default=0.0,
+                    help="don't fit galaxies whose --init_pred cos i is below this: the hybrid uses the network "
+                         "for them anyway (run hybrid.py with --net_fallback)")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
+    if a.fast:
+        OPTS.update(jac="struct", ftol=1e-5, xtol=1e-5, starts="race")
+        FW.CONV["img_fast"] = True
+    if a.jac:
+        OPTS["jac"] = a.jac
+    if a.tol:
+        OPTS.update(ftol=a.tol, xtol=a.tol)
+    if a.starts:
+        OPTS["starts"] = a.starts
+    if a.img_fast:
+        FW.CONV["img_fast"] = True
     FW.load_psf_table(a.psf_table)
     t, noisy, clean, var, sig, rolls = C.load(a.data)
     if a.recov:
@@ -259,7 +379,7 @@ def main():
         jobs = [(t.iloc[int(R["idx"][k])].to_dict(), noisy[int(R["idx"][k])].astype(np.float64),
                  var[int(R["idx"][k])].astype(np.float64), list(rolls), R["est"][k]) for k in sel]
         t0 = time.time()
-        with Pool(a.procs, initializer=_worker_init, initargs=(a.psf_table,)) as pool:
+        with Pool(a.procs, initializer=_worker_init, initargs=(a.psf_table, dict(OPTS), dict(FW.CONV))) as pool:
             covs = []
             for k, c in enumerate(pool.imap(recov_one, jobs, chunksize=1)):
                 covs.append(c)
@@ -299,10 +419,15 @@ def main():
                          lnv=math.log(float(P["vsini"][j]) / math.sqrt(max(1 - c * c, 0.05))))
             return d
         inits = [mk(pos[i]) if i in pos else None for i in idx]
+    if a.skip_cosi_below > 0:
+        keep = [k for k, ini in enumerate(inits) if ini is None or ini.get("cosi", 1.0) >= a.skip_cosi_below]
+        print(f"skipping {len(idx) - len(keep)} of {len(idx)} galaxies with network cos i < {a.skip_cosi_below}",
+              flush=True)
+        idx, inits = idx[keep], [inits[k] for k in keep]
     jobs = [(t.iloc[i].to_dict(), noisy[i].astype(np.float64), var[i].astype(np.float64), list(rolls), ini)
             for i, ini in zip(idx, inits)]
     t0 = time.time()
-    with Pool(a.procs, initializer=_worker_init, initargs=(a.psf_table,)) as pool:
+    with Pool(a.procs, initializer=_worker_init, initargs=(a.psf_table, dict(OPTS), dict(FW.CONV))) as pool:
         res = []
         for k, r in enumerate(pool.imap(fit_one, jobs, chunksize=1)):
             res.append(r)
