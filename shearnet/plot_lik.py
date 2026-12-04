@@ -294,13 +294,13 @@ def main():
     sky_own = to_sky(lik_set(a.n4_deployed)) if a.n4_deployed else None
     # 3. stacked likelihoods
     for d, nm, tag in [(subset(n4, cut), "N4", "n4"), (subset(e6, cut), "E6", "e6")]:
-        fig_stacked(d, nm, [n for n in Ns if n in (1, 4, 8, 16)], out / f"stacked_lik_{tag}_sini_cut.png",
+        fig_stacked(d, nm, [n for n in Ns if n in (1, 2, 4, 8)], out / f"stacked_lik_{tag}_sini_cut.png",
                     f"{nm}, predicted sin i < {a.sini_cut}: stacked likelihoods vs reference shear (galaxy frame)")
-    fig_stacked(n4, "N4", [n for n in Ns if n in (1, 4, 8, 16)], out / "stacked_lik_n4_all.png",
+    fig_stacked(n4, "N4", [n for n in Ns if n in (1, 2, 4, 8)], out / "stacked_lik_n4_all.png",
                 "N4, all test galaxies: stacked likelihoods vs reference shear (galaxy frame)")
     LAB0, LAB = LAB, ("g₁", "g₂")
     if sky_own is not None:
-        fig_stacked(subset(sky_own, cut), "N4, own angle", [n for n in Ns if n in (1, 4, 8, 16)],
+        fig_stacked(subset(sky_own, cut), "N4, own angle", [n for n in Ns if n in (1, 2, 4, 8)],
                     out / "stacked_lik_n4_sky_own_theta_sini_cut.png",
                     f"N4, predicted sin i < {a.sini_cut}: stacked likelihoods in the SKY frame "
                     f"(each galaxy rotated with N4's own angle, angle error propagated)")
