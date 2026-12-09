@@ -23,9 +23,12 @@ MARGIN=${MARGIN:-0.05}
 ROUTE=${ROUTE:-pred}
 TAG=${TAG:-NB}
 BIN=$SLURM_ARRAY_TASK_ID
+SIMS=${SIMS:-"simsNLL_a simsNLL_b simsNLL_c simsNLL_d"}   # must match 09a
+SIM_DIRS=(); SIM_COSI=()
+for s in $SIMS; do SIM_DIRS+=("$REPO/data/$s"); SIM_COSI+=("$COSI/$s.npz"); done
 
 python train3_binned.py --data "$DATA" --init models/shearnet_N4_nll.pth --kin --crop 32 \
-    --sims "$REPO"/data/simsNLL_{a,b,c,d} --sim_cosi_files "$COSI"/simsNLL_{a,b,c,d}.npz \
+    --sims "${SIM_DIRS[@]}" --sim_cosi_files "${SIM_COSI[@]}" \
     --cosi_ckpt "$ROUTER" --cosi_file "$COSI/data.npz" \
     --edges "$EDGES" --bin "$BIN" --margin "$MARGIN" --route "$ROUTE" \
     --real_frac 0.2 --epochs 20 --steps_per_epoch 500 --lr 2e-4 --threads "$SLURM_CPUS_PER_TASK" \

@@ -2,7 +2,7 @@
 #SBATCH --job-name=kl_cosi_router
 #SBATCH --cpus-per-task=16
 #SBATCH --mem=48G
-#SBATCH --time=02:00:00
+#SBATCH --time=08:00:00
 #SBATCH --output=logs/%x_%j.out
 #SBATCH --partition=b40x4
 #SBATCH --nodes=1
@@ -22,9 +22,20 @@ ROUTER=${ROUTER:-models/shearnet_E6.pt}            # MSE model (git lfs pull if 
 COSI=$RUNS/cosi_$(basename "$ROUTER" .pt)
 mkdir -p "$COSI"
 
-python predict_cosi.py --ckpt "$ROUTER" --data "$DATA" --out "$COSI/data.npz" --threads "$SLURM_CPUS_PER_TASK"
-for tag in a b c d; do
-    [ -f "$REPO/data/simsNLL_$tag/table.parquet" ] || { echo "missing simsNLL_$tag (run 04 first)"; exit 1; }
-    python predict_cosi.py --ckpt "$ROUTER" --sims "$REPO/data/simsNLL_$tag" --out "$COSI/simsNLL_$tag.npz" \
+[ -f "$COSI/data.npz" ] || python predict_cosi.py --ckpt "$ROUTER" --data "$DATA" --out "$COSI/data.npz" \
+    --threads "$SLURM_CPUS_PER_TASK"
+# Simulation sets to train on (directories under $REPO/data). The simsNLL_* sets are generated
+# here if missing (same seeds as step 04); any other name must already exist.
+SIMS=${SIMS:-"simsNLL_a simsNLL_b simsNLL_c simsNLL_d"}
+declare -A SEED=([simsNLL_a]=301 [simsNLL_b]=302 [simsNLL_c]=303 [simsNLL_d]=304)
+for s in $SIMS; do
+    d="$REPO/data/$s"
+    if [ ! -f "$d/table.parquet" ]; then
+        [ -n "${SEED[$s]:-}" ] || { echo "missing $d and no seed to generate it"; exit 1; }
+        echo "generating $d (60k sims, seed ${SEED[$s]})"
+        python gen_sims.py --data "$DATA" --out "$d" --n 60000 --seed "${SEED[$s]}" \
+            --workers "$SLURM_CPUS_PER_TASK" --psf_table "$PSF"
+    fi
+    [ -f "$COSI/$s.npz" ] || python predict_cosi.py --ckpt "$ROUTER" --sims "$d" --out "$COSI/$s.npz" \
         --threads "$SLURM_CPUS_PER_TASK"
 done

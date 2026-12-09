@@ -376,7 +376,7 @@ Inclination-binned NLL training (one N4-recipe model per bin of the MSE model's 
 | `predict_cosi.py` | cos i from a model's aux head (E6 by default) for every real row (stored noisy stamps) and every simulation row (one seeded noise draw) |
 | `train3_binned.py` | `train3.py` restricted to one bin (`--edges`, `--bin`); training rows taken with `--margin` in cos i, validation on the exact bin; `--route true` = oracle bins on true cos i |
 | `merge_bins.py` | routes each val/test galaxy to its bin's model and writes one `pred_{val,test}.npz` (with `cosi`, `bin`) that `score.py` and `plot_lik.py` read |
-| `slurm/09a_cosi_router.sh`, `09b_train_nll_binned.sh` (array 0-2), `09c_merge_bins.sh` | the cluster run |
+| `slurm/09a_cosi_router.sh`, `09b_train_nll_binned.sh` (array 0-2), `09c_merge_bins.sh` | the cluster run; 09a also generates the simsNLL_a-d sets if missing (`SIMS=` to use other sets) |
 
 Default edges `0,0.45,0.71414,1`: the last bin is exactly the reporting cut (predicted sin i < 0.7).
 
