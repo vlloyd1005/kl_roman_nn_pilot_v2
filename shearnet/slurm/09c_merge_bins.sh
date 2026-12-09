@@ -17,5 +17,5 @@ python merge_bins.py --runs "$RUNS/$TAG"/bin* --out "$RUNS/$TAG"
 python score.py "$RUNS/N4/aux_test.npz" "$RUNS/$TAG/pred_test.npz" --data "$DATA" | tee "$RUNS/score_$TAG.txt"
 # Likelihood plots: the merged file carries the router's cos i, so the sin i < 0.7 cut uses it.
 # (The own-angle sky panels need a deploy_frame.py file and are skipped here.)
-python plot_lik.py --data "$DATA" --n4 "$RUNS/$TAG/pred_test.npz" --e6 "$RUNS/E6/pred_test.npz" \
+python plot_lik.py --data "$DATA" --n4 "$RUNS/$TAG/pred_test.npz" --label "$TAG" --e6 "$RUNS/E6/pred_test.npz" \
     --fisher results_x10/fisher/fisher_test.npz --out "$RUNS/$TAG/figs_likelihood"
