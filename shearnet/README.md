@@ -387,3 +387,8 @@ k=$(sbatch --parsable --dependency=afterok:$j 09b_train_nll_binned.sh)
 sbatch --dependency=afterok:$k 09c_merge_bins.sh
 # options via --export=ALL,EDGES=...,MARGIN=...,ROUTE=true,TAG=NB_true  (change --array to match the bins)
 ```
+
+**Axis test (`slurm/10_canon_true_test.sh`).** Retrains only the top bin with stamps rotated by the
+TRUE intrinsic axis (`train3_binned.py --canon_true`, a diagnostic that real data cannot use) and
+compares it with the normal NB top bin on the cut galaxies (`canon_test_report.py`, writes
+`runs/NB_canon_true/canon_test.txt` and `figs/`). Run after 09a/09b: `sbatch 10_canon_true_test.sh`.

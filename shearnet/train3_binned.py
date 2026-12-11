@@ -77,13 +77,13 @@ def nll2(mu, cp, y):
     return 0.5 * (z ** 2).sum(1) + logdet
 
 
-def run_eval(model, pre, X, S, idx, bs=512):
+def run_eval(model, pre, X, S, idx, bs=512, TH=None):
     model.eval()
     mus, covs = [], []
     with torch.no_grad():
         for i in range(0, len(idx), bs):
             b = idx[i:i + bs]
-            xin, ang = pre(torch.from_numpy(X[b]))
+            xin, ang = pre(torch.from_numpy(X[b]), None if TH is None else torch.from_numpy(TH[b]))
             mu, cp, _ = model(xin, torch.cat([torch.from_numpy(S[b]), ang], 1))
             L = chol_cov(cp)
             mus.append(mu.numpy())
@@ -125,6 +125,9 @@ def main():
     ap.add_argument("--bin", type=int, required=True, help="which bin to train (0-based)")
     ap.add_argument("--margin", type=float, default=0.05, help="widen the TRAINING selection by this in cos i")
     ap.add_argument("--route", choices=["pred", "true"], default="pred", help="bin on predicted or true cos i")
+    ap.add_argument("--canon_true", action="store_true",
+                    help="DIAGNOSTIC: rotate stamps by the TRUE intrinsic PA instead of the measured photometric one "
+                         "(train and eval); tests whether the axis estimate limits g+")
     a = ap.parse_args()
 
     torch.set_num_threads(a.threads)
@@ -137,6 +140,8 @@ def main():
     t, noisy, clean, var, sig, rolls = C.load(a.data)
     tr, va, te = C.group_split(t, seed=0)
     real = Source(clean, t, sig, var=var)
+    real.TH = t["truth.theta_int"].to_numpy(np.float32)
+    TH_real = real.TH if a.canon_true else None
 
     # ---- routing: predicted cos i for every row ----
     edges = np.array([float(x) for x in a.edges.split(",")])
@@ -183,6 +188,7 @@ def main():
         n = min(len(st), len(sc))
         src = Source(sc, st.iloc[:n].reset_index(drop=True), sig)
         src.S = norm(src.S)
+        src.TH = st["truth.theta_int"].to_numpy(np.float32)[:n]
         if a.route == "pred":
             c = get_cosi(f, lambda: predict_sims(a.cosi_ckpt, d, sig, seed=a.seed))[:n]
         else:
@@ -229,17 +235,17 @@ def main():
         parts = []
         if n_real:
             b = np.sort(rng.choice(tr, n_real, replace=len(tr) < n_real))
-            parts.append((real.noisy(b, gen), real.S[b], real.Y[b], real.AUX[b]))
+            parts.append((real.noisy(b, gen), real.S[b], real.Y[b], real.AUX[b], real.TH[b]))
         if nb - n_real:
             k = rng.integers(len(sims))
             s, pool = sims[k], sim_pools[k]
             b = np.sort(rng.choice(pool, nb - n_real, replace=len(pool) < nb - n_real))
-            parts.append((s.noisy(b, gen), s.S[b], s.Y[b], s.AUX[b]))
+            parts.append((s.noisy(b, gen), s.S[b], s.Y[b], s.AUX[b], s.TH[b]))
         x = torch.cat([p[0] for p in parts])
-        return x, *(torch.from_numpy(np.concatenate([p[i] for p in parts])) for i in (1, 2, 3))
+        return x, *(torch.from_numpy(np.concatenate([p[i] for p in parts])) for i in (1, 2, 3, 4))
 
     def val_nll(m):
-        mu, cov = run_eval(m, pre, noisy, real.S, va_b)
+        mu, cov = run_eval(m, pre, noisy, real.S, va_b, TH=TH_real)
         y = real.Y[va_b] * C.G_SCALE
         r = mu - y
         ci = np.linalg.inv(cov)
@@ -257,8 +263,8 @@ def main():
                     mod.eval()
         t0, tot = time.time(), 0.0
         for _ in range(spe):
-            x, S, y, aux_t = draw(a.bs)
-            xin, ang = pre(x)
+            x, S, y, aux_t, th = draw(a.bs)
+            xin, ang = pre(x, th if a.canon_true else None)
             mu, cp, aux = model(xin, torch.cat([S, ang], 1))
             nll = nll2(mu, cp, y).mean()
             loss = nll + a.aux_w * F.smooth_l1_loss(aux, aux_t)
@@ -292,7 +298,7 @@ def main():
 
     ema.load_state_dict(best_state)
     for name, idx_all, idx in [("val", va, va_b), ("test", te, te_b)]:
-        mu, cov = run_eval(ema, pre, noisy, real.S, idx_all)
+        mu, cov = run_eval(ema, pre, noisy, real.S, idx_all, TH=TH_real)
         sel = in_bin[idx_all]
         common = dict(sigma=np.sqrt(np.stack([cov[:, 0, 0], cov[:, 1, 1]], 1)), true=real.Y[idx_all] * C.G_SCALE,
                       cosi=cosi_pred[idx_all], cosi_true=cosi_true[idx_all])

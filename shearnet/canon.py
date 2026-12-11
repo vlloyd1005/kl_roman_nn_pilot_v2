@@ -57,11 +57,14 @@ class CanonPreproc:
         self.n_ch = 12 if kin else 10
         self.n_ang = 5 + (10 if kin else 0)
 
-    def __call__(self, x):
+    def __call__(self, x, pa=None):
+        """pa: optional (B,) angle to rotate by instead of the measured photometric PA
+        (e.g. the TRUE intrinsic PA, for diagnostic runs only); the measured ellipticity is kept."""
         B = x.shape[0]
         z = x / self.sig
         img = z[:, 0] + z[:, 1]
-        pa, e, _, _ = moments_pa(img.clamp_min(0))
+        pa_m, e, _, _ = moments_pa(img.clamp_min(0))
+        pa = pa_m if pa is None else torch.as_tensor(pa, dtype=pa_m.dtype)
         if not self.canon:
             pa = torch.zeros_like(pa)
         im = rotate(z[:, :2], -pa)
