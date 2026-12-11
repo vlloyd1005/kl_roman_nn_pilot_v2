@@ -2,10 +2,10 @@
 """Predicted vs true shear (likelihood, prior divided out) for g+ and gx, coloured by inclination.
 
 Rows: one per model (e.g. N4 and the cos i-binned NB); columns: g+, gx.
-Makes, for each model set:
-  pred_vs_true_cosi_true.png       all test galaxies, coloured by TRUE cos i
-  pred_vs_true_cosi_pred.png       all test galaxies, coloured by PREDICTED cos i (what real data has)
-  pred_vs_true_cosi_sini_cut.png   predicted sin i < 0.7 only, coloured by true cos i
+By default only galaxies passing the reporting cut (predicted sin i < 0.7) are plotted:
+  pred_vs_true_cosi_true_sini_cut.png   coloured by TRUE cos i
+  pred_vs_true_cosi_pred_sini_cut.png   coloured by PREDICTED cos i (what real data has)
+--all adds the same two figures for every test galaxy (pred_vs_true_cosi_{true,pred}_all.png).
 The cut and the predicted cos i come from --cosi_from (default: the first file that has a 'cosi'
 field; the NB file carries E6's), so every row shows the same galaxies.
 
@@ -25,8 +25,7 @@ from matplotlib.colors import Normalize
 from plot_lik import lik_set, subset, marg_sigma, lin_fit, pull_std, LAB
 
 
-def panel(ax, x, y, s, col, lim, emax=0.15, cmap="plasma"):
-    norm = Normalize(0, 1)
+def panel(ax, x, y, s, col, lim, norm, emax=0.15, cmap="plasma"):
     cm = plt.get_cmap(cmap)
     o = np.argsort(col)                          # face-on (high cos i) drawn last, on top
     for i in o:
@@ -41,6 +40,7 @@ def panel(ax, x, y, s, col, lim, emax=0.15, cmap="plasma"):
 
 
 def figure(sets, names, col, col_label, out, title, lim=0.3):
+    norm = Normalize(np.floor(np.min(col) * 20) / 20, 1)      # colour range = the plotted galaxies
     fig, axs = plt.subplots(len(sets), 2, figsize=(10, 4.3 * len(sets)), squeeze=False,
                             gridspec_kw=dict(hspace=0.35))
     for r, (d, nm) in enumerate(zip(sets, names)):
@@ -50,7 +50,7 @@ def figure(sets, names, col, col_label, out, title, lim=0.3):
         pull = pull_std(d["g"], d["Lam"], d["true"])[0]
         for k in range(2):
             ax = axs[r, k]
-            sc = panel(ax, d["true"][:, k], d["g"][:, k], s[:, k], col, lim)
+            sc = panel(ax, d["true"][:, k], d["g"][:, k], s[:, k], col, lim, norm)
             ax.set_xlabel(f"true {LAB[k]}")
             ax.set_ylabel(f"likelihood {LAB[k]} estimate")
             ax.set_title(f"{nm}: {LAB[k]}", loc="left", fontweight="bold")
@@ -73,6 +73,7 @@ def main():
     ap.add_argument("--cosi_from", default=None, help="file whose 'cosi' gives the predicted cos i (default: last with one)")
     ap.add_argument("--data", default=None, help="data dir for the true cos i if no file has 'cosi_true'")
     ap.add_argument("--sini_cut", type=float, default=0.7)
+    ap.add_argument("--all", action="store_true", help="also plot every test galaxy (no inclination cut)")
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     out = Path(a.out)
@@ -92,14 +93,15 @@ def main():
     cut = np.sqrt(1 - cosi_pred ** 2) < a.sini_cut
     print(f"{len(idx)} galaxies; predicted sin i < {a.sini_cut}: {cut.sum()} ({cut.mean():.0%})")
 
-    figure(sets, a.names, ct, "true cos i  (0 = edge-on, 1 = face-on)", out / "pred_vs_true_cosi_true.png",
-           "Likelihood shear estimate vs truth, coloured by TRUE inclination (all test galaxies)")
-    figure(sets, a.names, cosi_pred, "predicted cos i (router)", out / "pred_vs_true_cosi_pred.png",
-           "Likelihood shear estimate vs truth, coloured by PREDICTED inclination (all test galaxies)")
-    figure([subset(d, cut) for d in sets], a.names, ct[cut], "true cos i  (0 = edge-on, 1 = face-on)",
-           out / "pred_vs_true_cosi_sini_cut.png",
-           f"Likelihood shear estimate vs truth, predicted sin i < {a.sini_cut} ({cut.sum()} galaxies), "
-           "coloured by true inclination")
+    cases = [("sini_cut", cut, f"predicted sin i < {a.sini_cut} ({cut.sum()} galaxies)")]
+    if a.all:
+        cases.append(("all", np.ones(len(idx), bool), f"all {len(idx)} test galaxies"))
+    for tag, m, what in cases:
+        sub = [subset(d, m) for d in sets]
+        figure(sub, a.names, ct[m], "true cos i  (1 = face-on)", out / f"pred_vs_true_cosi_true_{tag}.png",
+               f"Likelihood shear estimate vs truth, {what}, coloured by TRUE inclination")
+        figure(sub, a.names, cosi_pred[m], "predicted cos i (router)", out / f"pred_vs_true_cosi_pred_{tag}.png",
+               f"Likelihood shear estimate vs truth, {what}, coloured by PREDICTED inclination")
     print("wrote", out)
 
 
