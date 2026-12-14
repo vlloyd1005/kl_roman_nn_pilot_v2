@@ -392,3 +392,8 @@ sbatch --dependency=afterok:$k 09c_merge_bins.sh
 TRUE intrinsic axis (`train3_binned.py --canon_true`, a diagnostic that real data cannot use) and
 compares it with the normal NB top bin on the cut galaxies (`canon_test_report.py`, writes
 `runs/NB_canon_true/canon_test.txt` and `figs/`). Run after 09a/09b: `sbatch 10_canon_true_test.sh`.
+
+**Predicted-axis version (`slurm/11_canon_pred_test.sh`).** Same top-bin retraining, but stamps are
+rotated by the axis the frozen N4 predicts from the observed stamps and scalars
+(`train3_binned.py --canon_from models/shearnet_N4_nll.pth`; no truth). Writes
+`runs/NB_canon_pred/canon_test.txt` comparing image axis, true axis (from 10) and predicted axis.

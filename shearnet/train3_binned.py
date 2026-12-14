@@ -44,7 +44,7 @@ import torch.nn.functional as F
 import common as C
 from canon import CanonPreproc
 from train2 import ShearNet2, Source
-from predict_cosi import predict_data, predict_sims
+from predict_cosi import predict_data, predict_sims, load_model
 
 
 class ShearNet3(ShearNet2):
@@ -128,7 +128,11 @@ def main():
     ap.add_argument("--canon_true", action="store_true",
                     help="DIAGNOSTIC: rotate stamps by the TRUE intrinsic PA instead of the measured photometric one "
                          "(train and eval); tests whether the axis estimate limits g+")
+    ap.add_argument("--canon_from", default=None,
+                    help="rotate stamps by the axis that this frozen checkpoint (e.g. N4) PREDICTS from the observed "
+                         "stamps and scalars, recomputed on every noisy training stamp; observed data only")
     a = ap.parse_args()
+    assert not (a.canon_true and a.canon_from), "--canon_true and --canon_from are exclusive"
 
     torch.set_num_threads(a.threads)
     torch.manual_seed(a.seed)
@@ -141,7 +145,31 @@ def main():
     tr, va, te = C.group_split(t, seed=0)
     real = Source(clean, t, sig, var=var)
     real.TH = t["truth.theta_int"].to_numpy(np.float32)
+    real.S_raw = real.S.copy()                                   # observed scalars, before normalisation
     TH_real = real.TH if a.canon_true else None
+    axis_model = None
+    if a.canon_from:
+        m0, pre0, sm0, ss0 = load_model(a.canon_from)
+        for p_ in m0.parameters():
+            p_.requires_grad_(False)
+
+        def axis_model(x, s_raw):
+            """Axis predicted by the frozen model from the observed stamps + scalars only."""
+            with torch.no_grad():
+                xin0, ang0 = pre0(x)
+                s0 = torch.as_tensor(((s_raw - sm0) / ss0).astype(np.float32))
+                _, _, aux0 = m0(xin0, torch.cat([s0, ang0], 1))
+                return 0.5 * torch.atan2(aux0[:, 2], aux0[:, 1])
+
+        # val/test: the axis predicted from each galaxy's STORED noisy stamp
+        TH_real = np.full(len(t), np.nan, np.float32)
+        ev = np.concatenate([va, te])
+        for i in range(0, len(ev), 512):
+            b = ev[i:i + 512]
+            TH_real[b] = axis_model(torch.from_numpy(np.asarray(noisy[b])), real.S_raw[b]).numpy()
+        th_err = np.degrees(np.abs(0.5 * np.angle(np.exp(2j * (TH_real[te] - real.TH[te])))))
+        print(f"axis from {a.canon_from}: test median error {np.median(th_err):.1f} deg, "
+              f">45 deg {np.mean(th_err > 45):.2f}", flush=True)
 
     # ---- routing: predicted cos i for every row ----
     edges = np.array([float(x) for x in a.edges.split(",")])
@@ -189,6 +217,7 @@ def main():
         src = Source(sc, st.iloc[:n].reset_index(drop=True), sig)
         src.S = norm(src.S)
         src.TH = st["truth.theta_int"].to_numpy(np.float32)[:n]
+        src.S_raw = C.scalars(src.t)
         if a.route == "pred":
             c = get_cosi(f, lambda: predict_sims(a.cosi_ckpt, d, sig, seed=a.seed))[:n]
         else:
@@ -235,14 +264,17 @@ def main():
         parts = []
         if n_real:
             b = np.sort(rng.choice(tr, n_real, replace=len(tr) < n_real))
-            parts.append((real.noisy(b, gen), real.S[b], real.Y[b], real.AUX[b], real.TH[b]))
+            parts.append((real.noisy(b, gen), real.S[b], real.Y[b], real.AUX[b], real.TH[b], real.S_raw[b]))
         if nb - n_real:
             k = rng.integers(len(sims))
             s, pool = sims[k], sim_pools[k]
             b = np.sort(rng.choice(pool, nb - n_real, replace=len(pool) < nb - n_real))
-            parts.append((s.noisy(b, gen), s.S[b], s.Y[b], s.AUX[b], s.TH[b]))
+            parts.append((s.noisy(b, gen), s.S[b], s.Y[b], s.AUX[b], s.TH[b], s.S_raw[b]))
         x = torch.cat([p[0] for p in parts])
-        return x, *(torch.from_numpy(np.concatenate([p[i] for p in parts])) for i in (1, 2, 3, 4))
+        S, y, aux_t, th = (torch.from_numpy(np.concatenate([p[i] for p in parts])) for i in (1, 2, 3, 4))
+        if axis_model is not None:                     # predicted axis from this very noisy stamp
+            th = axis_model(x, np.concatenate([p[5] for p in parts]))
+        return x, S, y, aux_t, th
 
     def val_nll(m):
         mu, cov = run_eval(m, pre, noisy, real.S, va_b, TH=TH_real)
@@ -264,7 +296,7 @@ def main():
         t0, tot = time.time(), 0.0
         for _ in range(spe):
             x, S, y, aux_t, th = draw(a.bs)
-            xin, ang = pre(x, th if a.canon_true else None)
+            xin, ang = pre(x, th if (a.canon_true or a.canon_from) else None)
             mu, cp, aux = model(xin, torch.cat([S, ang], 1))
             nll = nll2(mu, cp, y).mean()
             loss = nll + a.aux_w * F.smooth_l1_loss(aux, aux_t)
