@@ -305,6 +305,10 @@ def main():
     fig_stacked(n4, f"{L}", [n for n in Ns if n in (1, 2, 4, 8)], out / "stacked_lik_n4_all.png",
                 f"{L}, all test galaxies: stacked likelihoods vs reference shear (galaxy frame)")
     LAB0, LAB = LAB, ("g₁", "g₂")
+    fig_stacked(subset(sky_true, cut), f"{L}, true angle", [n for n in Ns if n in (1, 2, 4, 8)],
+                out / "stacked_lik_n4_sky_true_theta_sini_cut.png",
+                f"{L}, predicted sin i < {a.sini_cut}: stacked likelihoods in the SKY frame "
+                f"(each galaxy rotated with its TRUE angle)")
     if sky_own is not None:
         fig_stacked(subset(sky_own, cut), f"{L}, own angle", [n for n in Ns if n in (1, 2, 4, 8)],
                     out / "stacked_lik_n4_sky_own_theta_sini_cut.png",

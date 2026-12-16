@@ -1,0 +1,12 @@
+NB + predicted axis (NLL), sin i < 0.7 N=  1  m1 -0.064 [-0.090,-0.045]  m2 -0.021 [-0.041,-0.003]  c1 +0.0038  c2 +0.0027  m_post1 -0.413  m_post2 -0.419  pull 1.01
+NB + predicted axis (NLL), sin i < 0.7 N=  2  m1 -0.038 [-0.061,-0.023]  m2 -0.024 [-0.039,+0.001]  c1 +0.0036  c2 +0.0029  m_post1 -0.405  m_post2 -0.425  pull 1.21
+NB + predicted axis (NLL), sin i < 0.7 N=  4  m1 -0.036 [-0.061,-0.014]  m2 -0.023 [-0.034,+0.004]  c1 +0.0032  c2 +0.0033  m_post1 -0.402  m_post2 -0.416  pull 1.28
+NB + predicted axis (NLL), sin i < 0.7 N=  8  m1 -0.034 [-0.057,-0.018]  m2 -0.024 [-0.037,+0.001]  c1 +0.0032  c2 +0.0030  m_post1 -0.407  m_post2 -0.414  pull 1.38
+NB + predicted axis (NLL), sin i < 0.7 N= 16  m1 -0.024 [-0.049,+0.001]  m2 -0.018 [-0.037,-0.002]  c1 +0.0032  c2 +0.0034  m_post1 -0.423  m_post2 -0.417  pull 1.45
+NB + predicted axis (NLL), sin i < 0.7 N= 32  m1 -0.015 [-0.034,+0.011]  m2 -0.011 [-0.035,+0.002]  c1 +0.0031  c2 +0.0035  m_post1 -0.409  m_post2 -0.419  pull 1.49
+NB + predicted axis (NLL), all N=  1  m1 -0.070 [-0.090,-0.057]  m2 -0.049 [-0.065,-0.033]  c1 +0.0024  c2 +0.0027  m_post1 -0.734  m_post2 -0.718  pull 1.09
+NB + predicted axis (NLL), all N=  2  m1 -0.068 [-0.081,-0.052]  m2 -0.046 [-0.065,-0.020]  c1 +0.0029  c2 +0.0026  m_post1 -0.733  m_post2 -0.718  pull 1.22
+NB + predicted axis (NLL), all N=  4  m1 -0.057 [-0.073,-0.040]  m2 -0.040 [-0.056,-0.032]  c1 +0.0032  c2 +0.0024  m_post1 -0.736  m_post2 -0.721  pull 1.25
+NB + predicted axis (NLL), all N=  8  m1 -0.042 [-0.056,-0.033]  m2 -0.033 [-0.047,-0.010]  c1 +0.0033  c2 +0.0025  m_post1 -0.732  m_post2 -0.717  pull 1.30
+NB + predicted axis (NLL), all N= 16  m1 -0.031 [-0.046,-0.015]  m2 -0.033 [-0.053,-0.018]  c1 +0.0037  c2 +0.0022  m_post1 -0.730  m_post2 -0.719  pull 1.36
+NB + predicted axis (NLL), all N= 32  m1 -0.026 [-0.050,-0.015]  m2 -0.027 [-0.045,-0.016]  c1 +0.0036  c2 +0.0025  m_post1 -0.731  m_post2 -0.717  pull 1.40
