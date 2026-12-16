@@ -33,6 +33,54 @@ def measured_pa_error(data, idx, sig):
     return np.degrees(np.abs(0.5 * np.angle(np.exp(2j * (np.concatenate(pa) - th)))))
 
 
+def metrics(d, k, sF):
+    """g+ m, gx m, and (if Fisher) response-corrected g+ efficiency and gx efficiency on rows k."""
+    s = marg_sigma(d["Lam"][k])
+    w = np.where(np.isfinite(s), 1 / s ** 2, 0)
+    m, _ = lin_fit(d["g"][k], d["true"][k], w)
+    out = [m[0], m[1]]
+    if sF is not None:
+        eff = np.nanmedian((sF[k] / s) ** 2, 0)
+        out += [eff[0] * (1 + m[0]) ** 2, eff[1]]
+    return np.array(out)
+
+
+def paired_bootstrap(sets, names, cut, sF, B, seed):
+    """Resample the cut galaxies (same draw for every model) and report each model minus the first."""
+    rng = np.random.default_rng(seed)
+    rows = np.flatnonzero(cut)
+    labels = ["g+ m", "gx m"] + (["g+ eff after response corr.", "gx eff"] if sF is not None else [])
+    better = [+1, +1, +1, +1]            # how "better" is judged: m closer to 0 handled below; eff larger
+    base = metrics(sets[0], rows, sF)
+    draws = [[] for _ in sets[1:]]
+    for _ in range(B):
+        k = rng.choice(rows, len(rows), replace=True)
+        b0 = metrics(sets[0], k, sF)
+        for j, d in enumerate(sets[1:]):
+            draws[j].append((b0, metrics(d, k, sF)))
+    out = ["", f"paired bootstrap over the {len(rows)} cut galaxies ({B} resamples), relative to '{names[0]}':"]
+    for j, nm in enumerate(names[1:]):
+        b0 = np.array([x[0] for x in draws[j]])
+        b1 = np.array([x[1] for x in draws[j]])
+        full = metrics(sets[j + 1], rows, sF)
+        out.append(f"  {nm}:")
+        for i, lab in enumerate(labels):
+            if lab.endswith(" m"):        # improvement = |m| got smaller
+                delta = np.abs(b1[:, i]) - np.abs(b0[:, i])
+                d_full = abs(full[i]) - abs(base[i])
+                p_better = np.mean(delta < 0)
+                what = "change in |m|"
+            else:
+                delta = b1[:, i] - b0[:, i]
+                d_full = full[i] - base[i]
+                p_better = np.mean(delta > 0)
+                what = "change"
+            lo, hi = np.percentile(delta, [16, 84])
+            out.append(f"    {lab:28s} {base[i]:+.3f} -> {full[i]:+.3f}   {what} {d_full:+.3f} "
+                       f"[16-84%: {lo:+.3f}, {hi:+.3f}]  P(better) = {p_better:.2f}")
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--pred", nargs="+", required=True, help="prediction files over the same test rows")
@@ -42,6 +90,8 @@ def main():
     ap.add_argument("--fisher", default="results_x10/fisher/fisher_test.npz")
     ap.add_argument("--sini_cut", type=float, default=0.7)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--boot", type=int, default=1000, help="paired bootstrap resamples vs the FIRST file (0 = off)")
+    ap.add_argument("--seed", type=int, default=0)
     a = ap.parse_args()
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
@@ -88,6 +138,8 @@ def main():
                 mk, ck = lin_fit(dc["g"][k], dc["true"][k], w[k])
                 lines.append(f"  measured-axis error {lo:2d}-{min(hi, 90):2d} deg: n {k.sum():3d}   g+ m {mk[0]:+.3f}   gx m {mk[1]:+.3f}")
         lines.append("")
+    if a.boot and len(sets) > 1:
+        lines += paired_bootstrap(sets, a.names, cut, sF, a.boot, a.seed)
     txt = "\n".join(lines)
     print(txt)
     (out / "canon_test.txt").write_text(txt + "\n")
