@@ -397,3 +397,11 @@ compares it with the normal NB top bin on the cut galaxies (`canon_test_report.p
 rotated by the axis the frozen N4 predicts from the observed stamps and scalars
 (`train3_binned.py --canon_from models/shearnet_N4_nll.pth`; no truth). Writes
 `runs/NB_canon_pred/canon_test.txt` comparing image axis, true axis (from 10) and predicted axis.
+
+**g+ improvements (`slurm/12_tf_feature_and_calibration.sh`).**
+`train3_binned.py --tf_feature` adds an observed Tully-Fisher inclination input,
+log10(|velocity gradient| x line size) - log10(v_TF) (warm start unchanged: the new input weight starts at 0).
+`calibrate_response.py` fits the shear response g_lik = (1+m) g_true + c on validation galaxies in cells of
+(image ellipticity x predicted cos i) and corrects test likelihoods (calibration only, no new information).
+`replace_bin.py` swaps one bin's model into a merged prediction file. Preview with a 2-fold cross-fit on
+test: `results_x10/NB_canon_pred_cal/`.

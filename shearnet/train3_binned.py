@@ -77,14 +77,32 @@ def nll2(mu, cp, y):
     return 0.5 * (z ** 2).sum(1) + logdet
 
 
-def run_eval(model, pre, X, S, idx, bs=512, TH=None):
+def tf_sini_feature(S_norm, ang, s_mean, s_std):
+    """Observed Tully-Fisher inclination proxy: log10(|velocity gradient| x line size) - log10(v_TF).
+
+    |G| (kinematic_features 'kin_amp') times the line-image size ~ the projected rotation speed v sin i
+    (up to a constant), and v_TF (scalar 'pop.prior_vcirc_mu_kms', from the observed mass) is the
+    expected circular speed, so the difference tracks log sin i.  Uses observed quantities only.
+    ang columns 5+3 and 5+7 hold sign(x) log1p|x| of kin_amp and line_size."""
+    amp = torch.expm1(ang[:, 8].abs())
+    size = torch.expm1(ang[:, 12].abs())
+    log_vtf = S_norm[:, 1] * float(s_std[1]) + float(s_mean[1])
+    return (torch.log10(amp * size + 1e-6) - log_vtf)[:, None]
+
+
+TF_MEAN, TF_STD = -3.12, 0.22          # feature normalisation (measured on v3; only a scale)
+
+
+def run_eval(model, pre, X, S, idx, bs=512, TH=None, scal_fn=None):
     model.eval()
     mus, covs = [], []
     with torch.no_grad():
         for i in range(0, len(idx), bs):
             b = idx[i:i + bs]
             xin, ang = pre(torch.from_numpy(X[b]), None if TH is None else torch.from_numpy(TH[b]))
-            mu, cp, _ = model(xin, torch.cat([torch.from_numpy(S[b]), ang], 1))
+            Sb = torch.from_numpy(S[b])
+            sin = torch.cat([Sb, ang], 1) if scal_fn is None else scal_fn(Sb, ang)
+            mu, cp, _ = model(xin, sin)
             L = chol_cov(cp)
             mus.append(mu.numpy())
             covs.append((L @ L.transpose(1, 2)).numpy())
@@ -128,6 +146,9 @@ def main():
     ap.add_argument("--canon_true", action="store_true",
                     help="DIAGNOSTIC: rotate stamps by the TRUE intrinsic PA instead of the measured photometric one "
                          "(train and eval); tests whether the axis estimate limits g+")
+    ap.add_argument("--tf_feature", action="store_true",
+                    help="add an observed Tully-Fisher inclination proxy, log10(|v gradient| x size) - log10(v_TF), "
+                         "as an extra scalar input (needs --kin); the warm start gets a zero-initialised input column")
     ap.add_argument("--canon_from", default=None,
                     help="rotate stamps by the axis that this frozen checkpoint (e.g. N4) PREDICTS from the observed "
                          "stamps and scalars, recomputed on every noisy training stamp; observed data only")
@@ -230,10 +251,20 @@ def main():
     print(f"real train {len(tr)} val {len(va_b)} test {len(te_b)}; sims {sum(len(p) for p in sim_pools)}", flush=True)
 
     pre = CanonPreproc(sig, rolls, crop=a.crop, canon=not a.no_canon, kin=a.kin)
-    n_scal = real.S.shape[1] + pre.n_ang
+    n_scal = real.S.shape[1] + pre.n_ang + (1 if a.tf_feature else 0)
+    assert not a.tf_feature or a.kin, "--tf_feature needs --kin"
+    scal_fn = None
+    if a.tf_feature:
+        def scal_fn(Sb, ang):
+            f = (tf_sini_feature(Sb, ang, s_mean, s_std) - TF_MEAN) / TF_STD
+            return torch.cat([Sb, ang, f], 1)
     model = ShearNet3(pre.n_ch, n_scal, real.AUX.shape[1], w=a.width)
     if init is not None:
-        st = init["state"]
+        st = dict(init["state"])
+        w0 = st.get("scal.0.weight")
+        if w0 is not None and w0.shape[1] == n_scal - 1 and a.tf_feature:
+            # warm start: old inputs keep their weights, the new TF column starts at zero (same function)
+            st["scal.0.weight"] = torch.cat([w0, torch.zeros(w0.shape[0], 1, dtype=w0.dtype)], 1)
         missing, unexpected = model.load_state_dict(st, strict=False)
         if "chol.weight" not in st and "logsig.weight" in st:      # warm start from MSE head
             with torch.no_grad():
@@ -277,7 +308,7 @@ def main():
         return x, S, y, aux_t, th
 
     def val_nll(m):
-        mu, cov = run_eval(m, pre, noisy, real.S, va_b, TH=TH_real)
+        mu, cov = run_eval(m, pre, noisy, real.S, va_b, TH=TH_real, scal_fn=scal_fn)
         y = real.Y[va_b] * C.G_SCALE
         r = mu - y
         ci = np.linalg.inv(cov)
@@ -297,7 +328,7 @@ def main():
         for _ in range(spe):
             x, S, y, aux_t, th = draw(a.bs)
             xin, ang = pre(x, th if (a.canon_true or a.canon_from) else None)
-            mu, cp, aux = model(xin, torch.cat([S, ang], 1))
+            mu, cp, aux = model(xin, torch.cat([S, ang], 1) if scal_fn is None else scal_fn(S, ang))
             nll = nll2(mu, cp, y).mean()
             loss = nll + a.aux_w * F.smooth_l1_loss(aux, aux_t)
             if a.mse_w:
@@ -324,13 +355,14 @@ def main():
             best, best_state, flag = vn, copy.deepcopy(ema.state_dict()), " *"
             torch.save(dict(state=best_state, args=vars(a), s_mean=s_mean, s_std=s_std, sig=sig, rolls=rolls,
                             n_scal=n_scal, n_aux=real.AUX.shape[1], head="chol",
-                            edges=edges, bin=a.bin, route=a.route), out / "model.pt")
+                            edges=edges, bin=a.bin, route=a.route, tf_feature=a.tf_feature,
+                            tf_norm=(TF_MEAN, TF_STD)), out / "model.pt")
         print(f"ep {ep:3d} train_nll {tot / spe:.4f} val_nll {vn:.4f} r_g+ {r[0]:.3f} r_gx {r[1]:.3f} "
               f"{time.time() - t0:.0f}s{flag}", flush=True)
 
     ema.load_state_dict(best_state)
     for name, idx_all, idx in [("val", va, va_b), ("test", te, te_b)]:
-        mu, cov = run_eval(ema, pre, noisy, real.S, idx_all, TH=TH_real)
+        mu, cov = run_eval(ema, pre, noisy, real.S, idx_all, TH=TH_real, scal_fn=scal_fn)
         sel = in_bin[idx_all]
         common = dict(sigma=np.sqrt(np.stack([cov[:, 0, 0], cov[:, 1, 1]], 1)), true=real.Y[idx_all] * C.G_SCALE,
                       cosi=cosi_pred[idx_all], cosi_true=cosi_true[idx_all])

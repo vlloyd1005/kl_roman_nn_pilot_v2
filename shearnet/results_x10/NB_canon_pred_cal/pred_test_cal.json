@@ -1,0 +1,57 @@
+{
+ "fit": "results_x10/NB_canon_pred/pred_test_merged.npz",
+ "apply": "results_x10/NB_canon_pred/pred_test_merged.npz",
+ "crossfit": 2,
+ "comp": "gp",
+ "e_edges": [
+  0.06639617681503296,
+  0.10704445093870163
+ ],
+ "cosi_edges": [
+  0.8108123540878296
+ ],
+ "cells": [
+  {
+   "cell": 0,
+   "n_fit": 34,
+   "m_gp": -0.3274,
+   "c_gp": -0.02662,
+   "m_gx": 0.0
+  },
+  {
+   "cell": 1,
+   "n_fit": 98,
+   "m_gp": -0.4231,
+   "c_gp": -0.03489,
+   "m_gx": 0.0
+  },
+  {
+   "cell": 2,
+   "n_fit": 70,
+   "m_gp": -0.3341,
+   "c_gp": -0.0251,
+   "m_gx": 0.0
+  },
+  {
+   "cell": 3,
+   "n_fit": 62,
+   "m_gp": -0.3256,
+   "c_gp": -0.02065,
+   "m_gx": 0.0
+  },
+  {
+   "cell": 4,
+   "n_fit": 94,
+   "m_gp": -0.1613,
+   "c_gp": -0.0084,
+   "m_gx": 0.0
+  },
+  {
+   "cell": 5,
+   "n_fit": 39,
+   "m_gp": -0.0637,
+   "c_gp": -0.00936,
+   "m_gx": 0.0
+  }
+ ]
+}

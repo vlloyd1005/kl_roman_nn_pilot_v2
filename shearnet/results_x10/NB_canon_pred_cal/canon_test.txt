@@ -1,0 +1,25 @@
+predicted sin i < 0.7: 397 of 2073 test galaxies; measured-axis error > 45 deg for 21% of them
+
+== NB + predicted axis
+  g+: m -0.285  c -0.0224  median sigma 0.0522   |   gx: m -0.014  c -0.0002  median sigma 0.0284
+  whitened pull std 1.01   g+ pile-up fraction (true g+ < 0.03, estimate within 0.03 of -0.08): 0.46
+  median Fisher efficiency g+ 0.82, gx 0.33;  g+ after correcting its response (x (1+m)^2): 0.42
+  measured-axis error  0-20 deg: n 200   g+ m -0.255   gx m -0.001
+  measured-axis error 20-45 deg: n 112   g+ m -0.295   gx m -0.059
+  measured-axis error 45-90 deg: n  85   g+ m -0.546   gx m +0.032
+
+== ... + response calibration (2-fold cross-fit)
+  g+: m +0.002  c +0.0014  median sigma 0.0790   |   gx: m -0.014  c -0.0002  median sigma 0.0284
+  whitened pull std 0.99   g+ pile-up fraction (true g+ < 0.03, estimate within 0.03 of -0.08): 0.36
+  median Fisher efficiency g+ 0.38, gx 0.33;  g+ after correcting its response (x (1+m)^2): 0.38
+  measured-axis error  0-20 deg: n 200   g+ m +0.001   gx m -0.001
+  measured-axis error 20-45 deg: n 112   g+ m -0.017   gx m -0.059
+  measured-axis error 45-90 deg: n  85   g+ m -0.304   gx m +0.032
+
+
+paired bootstrap over the 397 cut galaxies (1000 resamples), relative to 'NB + predicted axis':
+  ... + response calibration (2-fold cross-fit):
+    g+ m                         -0.285 -> +0.002   change in |m| -0.283 [16-84%: -0.280, -0.176]  P(better) = 1.00
+    gx m                         -0.014 -> -0.014   change in |m| -0.000 [16-84%: -0.000, +0.000]  P(better) = 0.70
+    g+ eff after response corr.  +0.418 -> +0.383   change -0.035 [16-84%: -0.076, -0.014]  P(better) = 0.06
+    gx eff                       +0.328 -> +0.328   change +0.000 [16-84%: -0.000, +0.000]  P(better) = 0.25
