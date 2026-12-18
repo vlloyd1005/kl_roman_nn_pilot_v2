@@ -10,6 +10,10 @@ in cells of three OBSERVED quantities (quantile cells of the calibration set):
     frozen --axis_ckpt, e.g. N4, run on the observed stamps + scalars)   --na
 then correct every likelihood in an application set:
     g_cal = (g_lik - c) / (1 + m),    Lambda_cal = R Lambda R,   R = diag(1 + m).
+With --stack N, the error bars of the calibrated galaxies are also widened by one global factor so that
+N-stacks have whitened pull std 1 (measured out-of-fold: the cells are fitted on half of the calibration
+set and applied to the other half, twice); --no_inflate turns this off.  Single galaxies then come out
+somewhat conservative (pull < 1), because the excess scatter only appears once galaxies are stacked.
 With --stack N, a final global factor is fitted so that stacks of N galaxies (grouped by nearest true
 shear, averaged over --stack_reps regroupings of the calibration set) are unbiased after the per-cell
 correction: per-galaxy calibration alone over-corrects stacks, because stacking already removes part
@@ -36,7 +40,7 @@ import torch
 
 import common as C
 from canon import moments_pa
-from plot_lik import lik_set, marg_sigma, groups_by_truth, stack, lin_fit
+from plot_lik import lik_set, marg_sigma, groups_by_truth, stack, lin_fit, pull_std
 from predict_cosi import load_model
 from score import load_pred
 
@@ -77,6 +81,17 @@ def cells(vals, edges):
     for v, ed in zip(vals, edges):
         k = k * (len(ed) - 1) + np.clip(np.searchsorted(ed, v, side="right") - 1, 0, len(ed) - 2)
     return k
+
+
+def stack_pull(g, Lam, true, post, N, reps, seed):
+    """Whitened pull std of N-galaxy stacks (should be 1), pooled over `reps` regroupings."""
+    rng = np.random.default_rng(seed + 1)
+    d = dict(g=g, Lam=Lam, true=true, post=post)
+    est, ref, L = [], [], []
+    for _ in range(reps):
+        gs, Ls, rf, _ = stack(d, groups_by_truth(true, N, rng))
+        est.append(gs); ref.append(rf); L.append(Ls)
+    return pull_std(np.concatenate(est), np.concatenate(L), np.concatenate(ref))[0]
 
 
 def stack_factor(g, Lam, true, post, N, reps, comps, seed):
@@ -140,6 +155,7 @@ def main():
     ap.add_argument("--axis_ckpt", default="models/shearnet_N4_nll.pth", help="frozen model whose aux head predicts PA")
     ap.add_argument("--stack", type=int, default=0, help="also make N-galaxy stacks unbiased (e.g. 4); 0 = off")
     ap.add_argument("--stack_reps", type=int, default=50)
+    ap.add_argument("--no_inflate", action="store_true", help="with --stack: do not widen error bars to stack pull 1")
     ap.add_argument("--comp", choices=["gp", "both"], default="gp", help="calibrate g+ only (default) or g+ and gx")
     ap.add_argument("--crossfit", type=int, default=0, help="K folds when --fit is the same file as --apply")
     ap.add_argument("--seed", type=int, default=0)
@@ -190,6 +206,21 @@ def main():
         g_cal, Lam_cal = apply_cal(A["g"], A["Lam"], m_gal, c_gal)
         print(f"stack-{a.stack} residual after per-cell calibration (fit set): m {ms.round(4).tolist()}, "
               f"c {cs.round(5).tolist()} -> folded into the correction")
+        if not a.no_inflate:
+            # out-of-fold calibrated fit-set galaxies (2 folds), then the pull of their N-stacks
+            rF = np.flatnonzero(cutF)
+            fold = np.random.default_rng(a.seed + 7).integers(0, 2, len(rF))
+            gO, LO = np.empty((len(rF), 2)), np.empty((len(rF), 2, 2))
+            for k in range(2):
+                tr, te_ = rF[fold != k], fold == k
+                mk, ck, _ = fit_cells(F["g"][tr], F["true"][tr], F["Lam"][tr], cellF[tr], nC, comps)
+                rr = rF[te_]
+                M = (1 + mk[cellF[rr]]) * (1 + ms) - 1
+                Cc = ck[cellF[rr]] + cs * (1 + mk[cellF[rr]])
+                gO[te_], LO[te_] = apply_cal(F["g"][rr], F["Lam"][rr], M, Cc)
+            infl = max(stack_pull(gO, LO, F["true"][rF], F["post"][rF], a.stack, a.stack_reps, a.seed), 1.0)
+            Lam_cal[rows] = Lam_cal[rows] / infl ** 2
+            print(f"stack-{a.stack} pull (out-of-fold, fit set) {infl:.3f} -> calibrated error bars x {infl:.3f}")
     pred, cov = to_posterior(g_cal, Lam_cal, pv)
     keep = ~cutA                                  # outside the cut: copy the original posterior through
     pred[keep], cov[keep] = rawA["pred"][keep], rawA["cov"][keep]
@@ -200,6 +231,7 @@ def main():
     np.savez(a.out, **out)
 
     report = dict(fit=a.fit, apply=a.apply, crossfit=a.crossfit, comp=a.comp, stack=a.stack,
+                  error_inflation=(float(infl) if a.stack and not a.no_inflate else 1.0),
                   stack_m=ms.tolist(), stack_c=cs.tolist(),
                   variables=names, edges=[ed[1:-1].tolist() for ed in edges],
                   cells=[dict(cell=k, n_fit=int(n[k]), m_gp=round(float(m[k, 0]), 4), c_gp=round(float(c[k, 0]), 5),

@@ -169,7 +169,7 @@ def fig_stacked(d, name, Ns, out, title, rng_seed=0, lim=0.2):
 
 
 def bias_vs_N(sets, Ns, n_rep=50, seed=1):
-    """median and 16-84% of m, c and pull std over random groupings + bootstrap of galaxies."""
+    """median and 16-84% of m, c (random groupings + bootstrap of the stacks) and pull std (random groupings)."""
     rng = np.random.default_rng(seed)
     res = {}
     for key, d in sets.items():
@@ -177,16 +177,18 @@ def bias_vs_N(sets, Ns, n_rep=50, seed=1):
         for N in Ns:
             ms, cs, mp, ps_ = [], [], [], []
             for _ in range(n_rep):
-                b = rng.integers(0, len(d["g"]), len(d["g"]))
-                db = subset(d, np.isin(np.arange(len(d["g"])), b)) if False else {k: v[b] for k, v in d.items()}
-                gs = groups_by_truth(db["true"], N, rng)
-                g_s, L_s, ref, pm = stack(db, gs)
-                s = marg_sigma(L_s)
+                # regroup the ORIGINAL galaxies (no duplicates: a galaxy drawn twice would be stacked with
+                # itself and its noise counted twice), then bootstrap the resulting stacks for m and c
+                gs = groups_by_truth(d["true"], N, rng)
+                g_s, L_s, ref, pm = stack(d, gs)
+                truth_mean = np.array([d["true"][g].mean(0) for g in gs])
+                ps_.append(pull_std(g_s, L_s, ref)[0])
+                b = rng.integers(0, len(gs), len(gs))
+                s = marg_sigma(L_s[b])
                 w = np.where(np.isfinite(s), 1 / s ** 2, 0)
-                m, c = lin_fit(g_s, ref, w)
-                truth_mean = np.array([db["true"][g].mean(0) for g in gs])
-                mpost, _ = lin_fit(pm, truth_mean, np.ones_like(pm))
-                ms.append(m); cs.append(c); mp.append(mpost); ps_.append(pull_std(g_s, L_s, ref)[0])
+                m, c = lin_fit(g_s[b], ref[b], w)
+                mpost, _ = lin_fit(pm[b], truth_mean[b], np.ones_like(pm[b]))
+                ms.append(m); cs.append(c); mp.append(mpost)
             q = lambda a: np.percentile(np.array(a), [16, 50, 84], axis=0)
             rows.append(dict(N=N, m=q(ms), c=q(cs), m_post=q(mp), pull=q(ps_)))
         res[key] = rows
