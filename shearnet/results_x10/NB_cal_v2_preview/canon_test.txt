@@ -1,0 +1,34 @@
+predicted sin i < 0.7: 397 of 2073 test galaxies; measured-axis error > 45 deg for 21% of them
+
+== uncalibrated
+  g+: m -0.285  c -0.0224  median sigma 0.0522   |   gx: m -0.014  c -0.0002  median sigma 0.0284
+  whitened pull std 1.01   g+ pile-up fraction (true g+ < 0.03, estimate within 0.03 of -0.08): 0.46
+  median Fisher efficiency g+ 0.82, gx 0.33;  g+ after correcting its response (x (1+m)^2): 0.42
+  measured-axis error  0-20 deg: n 200   g+ m -0.255   gx m -0.001
+  measured-axis error 20-45 deg: n 112   g+ m -0.295   gx m -0.059
+  measured-axis error 45-90 deg: n  85   g+ m -0.546   gx m +0.032
+
+== old cells (e x cos i)
+  g+: m +0.002  c +0.0014  median sigma 0.0790   |   gx: m -0.014  c -0.0002  median sigma 0.0284
+  whitened pull std 0.99   g+ pile-up fraction (true g+ < 0.03, estimate within 0.03 of -0.08): 0.36
+  median Fisher efficiency g+ 0.38, gx 0.33;  g+ after correcting its response (x (1+m)^2): 0.38
+  measured-axis error  0-20 deg: n 200   g+ m +0.001   gx m -0.001
+  measured-axis error 20-45 deg: n 112   g+ m -0.017   gx m -0.059
+  measured-axis error 45-90 deg: n  85   g+ m -0.304   gx m +0.032
+
+== e x axis disagreement
+  g+: m -0.039  c -0.0026  median sigma 0.0768   |   gx: m -0.014  c -0.0002  median sigma 0.0284
+  whitened pull std 0.98   g+ pile-up fraction (true g+ < 0.03, estimate within 0.03 of -0.08): 0.36
+  median Fisher efficiency g+ 0.39, gx 0.33;  g+ after correcting its response (x (1+m)^2): 0.36
+  measured-axis error  0-20 deg: n 200   g+ m -0.045   gx m -0.001
+  measured-axis error 20-45 deg: n 112   g+ m -0.027   gx m -0.059
+  measured-axis error 45-90 deg: n  85   g+ m -0.232   gx m +0.032
+
+== e x axis disagreement + stack-4
+  g+: m -0.093  c -0.0082  median sigma 0.0725   |   gx: m -0.014  c -0.0002  median sigma 0.0284
+  whitened pull std 0.98   g+ pile-up fraction (true g+ < 0.03, estimate within 0.03 of -0.08): 0.38
+  median Fisher efficiency g+ 0.44, gx 0.33;  g+ after correcting its response (x (1+m)^2): 0.36
+  measured-axis error  0-20 deg: n 200   g+ m -0.099   gx m -0.001
+  measured-axis error 20-45 deg: n 112   g+ m -0.083   gx m -0.059
+  measured-axis error 45-90 deg: n  85   g+ m -0.276   gx m +0.032
+
