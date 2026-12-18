@@ -69,6 +69,39 @@ def chol_cov(cp):
     return L
 
 
+def stacked_nll(mu, cp, y, N, pv=1.0, eps=1e-3):
+    """NLL of N-galaxy likelihood stacks, computed exactly like the evaluation (plot_lik.stack).
+
+    Galaxies in the batch are grouped greedily by nearest true shear.  For each galaxy the posterior
+    precision P_i = Sigma_i^-1 under the N(0, pv) training prior gives the likelihood precision
+    Lambda_i = P_i - I/pv and Lambda_i g_lik,i = P_i mu_i.  A stack has Lambda_s = sum Lambda_i,
+    g_s = Lambda_s^-1 sum P_i mu_i and reference ref = Lambda_s^-1 sum Lambda_i y_i (the paper's Eq. 26),
+    and contributes 0.5 (g_s - ref)^T Lambda_s (g_s - ref) - 0.5 log det Lambda_s.
+    A bias shared by the galaxies of a stack does not average down, so it is penalised more than in
+    the per-galaxy NLL.  Units: y, mu scaled by G_SCALE, so pv = 1 is the U(-0.1, 0.1) prior variance."""
+    from plot_lik import groups_by_truth
+    G = groups_by_truth(y.detach().cpu().numpy(), N, np.random.default_rng())
+    if not G:
+        return mu.new_zeros(())
+    G = torch.as_tensor(np.stack(G))                             # (K, N)
+    L = chol_cov(cp)
+    P = torch.cholesky_inverse(L)                                 # Sigma^-1, (B,2,2)
+    I = torch.eye(2, dtype=mu.dtype)
+    Pg, mg, yg = P[G], mu[G], y[G]                               # (K,N,2,2), (K,N,2)
+    Lam = Pg - I / pv
+    Ls = Lam.sum(1) + eps * I                                     # (K,2,2)
+    b = torch.einsum("knij,knj->ki", Pg, mg)
+    r = torch.einsum("knij,knj->ki", Lam, yg)
+    det = Ls[:, 0, 0] * Ls[:, 1, 1] - Ls[:, 0, 1] * Ls[:, 1, 0]
+    ok = (det > 1e-6) & (Ls[:, 0, 0] > 0)                        # skip stacks with no information
+    if not ok.any():
+        return mu.new_zeros(())
+    Ls, b, r, det = Ls[ok], b[ok], r[ok], det[ok]
+    d = torch.linalg.solve(Ls, (b - r).unsqueeze(-1)).squeeze(-1)   # g_s - ref
+    quad = torch.einsum("ki,kij,kj->k", d, Ls, d)
+    return (0.5 * quad - 0.5 * torch.log(det)).mean()
+
+
 def nll2(mu, cp, y):
     L = chol_cov(cp)
     r = (y - mu).unsqueeze(-1)
@@ -146,6 +179,10 @@ def main():
     ap.add_argument("--canon_true", action="store_true",
                     help="DIAGNOSTIC: rotate stamps by the TRUE intrinsic PA instead of the measured photometric one "
                          "(train and eval); tests whether the axis estimate limits g+")
+    ap.add_argument("--stack_loss_w", type=float, default=0.0,
+                    help="weight of the stacked-likelihood NLL (groups of --stack_n galaxies with the nearest true "
+                         "shear in each batch), added to the per-galaxy NLL; targets bias shared within stacks")
+    ap.add_argument("--stack_n", type=int, default=4)
     ap.add_argument("--tf_feature", action="store_true",
                     help="add an observed Tully-Fisher inclination proxy, log10(|v gradient| x size) - log10(v_TF), "
                          "as an extra scalar input (needs --kin); the warm start gets a zero-initialised input column")
@@ -331,6 +368,8 @@ def main():
             mu, cp, aux = model(xin, torch.cat([S, ang], 1) if scal_fn is None else scal_fn(S, ang))
             nll = nll2(mu, cp, y).mean()
             loss = nll + a.aux_w * F.smooth_l1_loss(aux, aux_t)
+            if a.stack_loss_w > 0:
+                loss = loss + a.stack_loss_w * stacked_nll(mu, cp, y, a.stack_n)
             if a.mse_w:
                 loss = loss + a.mse_w * ((mu - y) ** 2).mean()
             opt.zero_grad(set_to_none=True)

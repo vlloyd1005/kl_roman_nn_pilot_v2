@@ -405,3 +405,8 @@ log10(|velocity gradient| x line size) - log10(v_TF) (warm start unchanged: the 
 (image ellipticity x predicted cos i) and corrects test likelihoods (calibration only, no new information).
 `replace_bin.py` swaps one bin's model into a merged prediction file. Preview with a 2-fold cross-fit on
 test: `results_x10/NB_canon_pred_cal/`.
+
+**Stacked-likelihood loss (`slurm/14_stack_loss.sh`).** `train3_binned.py --stack_loss_w W --stack_n 4` adds
+the NLL of 4-galaxy likelihood stacks (nearest true shear within each batch; computed exactly as in
+`plot_lik.stack`) to the per-galaxy NLL, so a bias shared within stacks is penalised. Writes
+`runs/NB_stack_w1.0/{canon_test.txt,score.txt,stack_summary.txt}`.
