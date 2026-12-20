@@ -410,3 +410,9 @@ test: `results_x10/NB_canon_pred_cal/`.
 the NLL of 4-galaxy likelihood stacks (nearest true shear within each batch; computed exactly as in
 `plot_lik.stack`) to the per-galaxy NLL, so a bias shared within stacks is penalised. Writes
 `runs/NB_stack_w1.0/{canon_test.txt,score.txt,stack_summary.txt}`.
+
+**Stacked-loss weight and seed ensembles.** `14_stack_loss.sh` takes `W=` (loss weight) and `SEED=`
+(writes `runs/NB_stack_w$W[_s$SEED]`), and now also writes the final calibration (`pred_test_cal_both.npz`,
+g+ and gx, no widening) and the predicted-angle sky frame. `ensemble_preds.py` averages members'
+posteriors (mean of means; mean covariance + spread of means); `15_ensemble.sh MEMBERS="..."` ensembles,
+calibrates, deploys and compares with the first member.
