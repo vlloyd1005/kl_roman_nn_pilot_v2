@@ -16,6 +16,11 @@ s_theta is a robust angle scatter learned on ANOTHER split in bins of the estima
         --out runs/deploy/N4_test.npz            # add --no_inflate for the naive rotation only
 
 --kind aux : file from dump_aux.py (keys theta, cosi)    --kind fit : shearfit output (est, names)
+
+Any other prediction file (e.g. a merged/calibrated binned model) can be deployed with the angle of
+another estimator via --theta_from, matched by row index:
+    python deploy_frame.py apply --pred runs/NB_stack_w1.0/pred_test_cal_both.npz --kind aux \
+        --theta_from runs/N4/aux_test.npz --model results_x10/theta_N4.json --out .../pred_test_cal_both_own.npz
 """
 import argparse, json
 from pathlib import Path
@@ -58,7 +63,15 @@ def learn(a):
 
 def apply(a):
     z = dict(np.load(a.pred, allow_pickle=True))
-    th, ci = angles(z, a.kind)
+    if a.theta_from:                           # angle (and its cos i bins) from another estimator's file
+        src = np.load(a.theta_from, allow_pickle=True)
+        pos = {v: i for i, v in enumerate(src["idx"])}
+        assert all(v in pos for v in z["idx"]), "--theta_from does not cover these rows"
+        k = np.array([pos[v] for v in z["idx"]])
+        th_all, ci_all = angles(src, a.kind)
+        th, ci = th_all[k], ci_all[k]
+    else:
+        th, ci = angles(z, a.kind)
     tht = true_theta(z["idx"], a.data)
     pred, cov = z["pred"].astype(float), z["cov"].astype(float)
     if not a.no_inflate:
@@ -87,5 +100,6 @@ if __name__ == "__main__":
     ap.add_argument("--data", default="data/v3"); ap.add_argument("--out", required=True)
     ap.add_argument("--model"); ap.add_argument("--nbins", type=int, default=8)
     ap.add_argument("--no_inflate", action="store_true")
+    ap.add_argument("--theta_from", default=None, help="take theta (and cos i for the error bins) from this file")
     a = ap.parse_args()
     learn(a) if a.mode == "learn" else apply(a)
